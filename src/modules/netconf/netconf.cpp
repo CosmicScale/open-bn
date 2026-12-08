@@ -90,6 +90,7 @@ static pthread_t cmd_tid;
 static sem_t cmd_sem;          /* posted for each operation */
 static int (*cmd_func)(int);   /* the operation that runs, 0 when idle */
 static int cmd_alive;          /* the thread loops while it is set */
+static volatile int cmd_dead;  /* the thread did not start or stopped at its start: no operation can run */
 static int cmd_cancel;         /* set by netConfCancel: no operation is started any more */
 static int cmd_rslt;           /* the result of the last operation */
 static volatile int cmd_size;  /* the bytes the operation copies in all, 0 when it does not count them */
@@ -105,22 +106,33 @@ static uid_t cmd_ruid, cmd_euid, cmd_suid; /* the user ids of the module, given 
 /* The size of the copy buffer of the file helpers. */
 #define COPY_BUFFER_SIZE 1024
 
-/* Runs the program path and waits for it; returns its exit status, 127 if it cannot be run. */
+/*
+ * Runs the program path and waits for it; returns its exit status, 127 if it cannot be run or cannot be waited for,
+ * 128 + the signal if a signal ended it.
+ */
 static int _execute(const char *path, char **argv)
 {
 	int status;
+	pid_t pid;
 
-	cmd_pid = fork();
-	if (cmd_pid > 0) {
-		waitpid(cmd_pid, &status, 0);
-		cmd_pid = 0;
-		return WEXITSTATUS(status);
-	}
-	if (cmd_pid == 0) {
+	pid = fork();
+	if (pid == 0) {
 		execv(path, argv);
-		exit(127);
+		_exit(127);
 	}
-	return 127;
+	if (pid < 0)
+		return 127;
+	cmd_pid = pid;
+	while (waitpid(pid, &status, 0) < 0) {
+		if (errno != EINTR) {
+			cmd_pid = 0;
+			return 127;
+		}
+	}
+	cmd_pid = 0;
+	if (WIFSIGNALED(status))
+		return 128 + WTERMSIG(status);
+	return WEXITSTATUS(status);
 }
 
 /* Runs ps2netcfg with the arguments, a NULL-terminated list. */
@@ -312,11 +324,13 @@ static int _file_mkdir(const char *dir, const char *name)
 	return ret;
 }
 
-/* Starts func(arg) on the thread of the module; returns -1 while another operation runs or after a cancel. */
+/*
+ * Starts func(arg) on the thread of the module; returns -1 while another operation runs, after a cancel, or when the
+ * thread cannot run operations (netConfSync then gives -1).
+ */
 static int _send_command(int (*func)(int), int arg)
 {
-	/* NOTE: bug: if the thread failed to start, the operation is accepted and never runs: netConfSync stays busy */
-	if (cmd_func != 0 || cmd_cancel != 0)
+	if (cmd_func != 0 || cmd_cancel != 0 || cmd_dead != 0)
 		return -1;
 	cmd_func = func;
 	cmd_arg = arg;
@@ -523,6 +537,15 @@ static void _thread_cleanup(void *)
 	setresuid(cmd_ruid, cmd_euid, cmd_suid);
 }
 
+/* The thread cannot run operations: refuses the next ones and ends the one already accepted with -1. */
+static void *_thread_failed()
+{
+	cmd_dead = 1;
+	cmd_rslt = -1;
+	cmd_func = 0;
+	return NULL;
+}
+
 /*
  * The thread of the module: switches to root, runs ps2netcfg -i, then runs the operations of _send_command until Exit.
  * It may be canceled only where an operation enables it.
@@ -536,13 +559,11 @@ static void *_thread_main(void *)
 	ret = getresuid(&cmd_ruid, &cmd_euid, &cmd_suid);
 	if (ret == 0)
 		ret = setresuid(0, 0, 0);
-	if (ret < 0) {
-		cmd_rslt = -1;
-		return NULL;
-	}
+	if (ret < 0)
+		return _thread_failed();
 	if (_call_netcfg("-i", NULL) != 0) {
-		cmd_rslt = -1;
-		return NULL;
+		setresuid(cmd_ruid, cmd_euid, cmd_suid);
+		return _thread_failed();
 	}
 	pthread_cleanup_push(_thread_cleanup, NULL);
 	nice(15);
@@ -567,8 +588,9 @@ extern "C" void Init()
 	sem_init(&cmd_sem, 0, 0);
 	cmd_alive = 1;
 	cmd_cancel = 0;
+	cmd_dead = 0;
 	if (pthread_create(&cmd_tid, NULL, _thread_main, NULL) != 0)
-		cmd_rslt = -1;
+		_thread_failed();
 }
 
 extern "C" void Exit()
@@ -603,10 +625,14 @@ static cell AMX_NATIVE_CALL _netConfCancel(AMX *amx, cell *params)
 	int busy = cmd_func != 0;
 
 	if (busy) {
+		pid_t pid;
+
 		cmd_cancel = 1;
 		pthread_cancel(cmd_tid);
-		if (cmd_pid != 0 && cmd_kill != 0)
-			kill(cmd_pid, SIGTERM);
+		/* read once: the thread clears cmd_pid when the program ends, and kill(0) would signal bn itself */
+		pid = cmd_pid;
+		if (pid > 0 && cmd_kill != 0)
+			kill(pid, SIGTERM);
 	}
 	return busy;
 }
@@ -650,7 +676,8 @@ static cell AMX_NATIVE_CALL _netConfGetDevDesc(AMX *amx, cell *params)
 {
 	cell *buf;
 
-	amx_GetAddr(amx, params[2], &buf);
+	if (amx_GetAddr(amx, params[2], &buf) != AMX_ERR_NONE)
+		return -1;
 	amx_SetString(buf, "SCE/Ethernet (Network Adaptor)", 1);
 	return 0;
 }
@@ -781,7 +808,9 @@ static int _netConfBackup_async(int)
 	int format;
 	int rslt;
 
-	rslt = __check_memoca(&format, true);
+	/* overwriting a backup needs no free space: only a new directory does */
+	sprintf(path, "mc%1d0:/%s", cmd_slot, _str_mcname);
+	rslt = __check_memoca(&format, BBlstatCPP(path, &st) < 0);
 	if (rslt < 0)
 		return rslt;
 	sprintf(path, "mc%1d0:/%s/icon.sys", cmd_slot, _str_mcname);
@@ -810,8 +839,12 @@ static int _netConfBackup_async(int)
 		cmd_size += rslt;
 		if (_file_mkdir(path, _str_mcname) != 0)
 			return -1;
-	} else {
-		if (_file_rename(path, "icon.sys", "_icon.sys") < 0)
+	} else if (_file_rename(path, "icon.sys", "_icon.sys") < 0) {
+		/* an interrupted backup leaves the icon renamed away: go on with it */
+		char icon[256];
+
+		sprintf(icon, "%s/_icon.sys", path);
+		if (BBlstatCPP(icon, &st) < 0)
 			return -1;
 	}
 	if (_file_copy(path, "linux:/var/ps2/network/mc", _str_cnfname) != 0)
@@ -865,6 +898,7 @@ static int _netConfRestore_async(int)
 		return -1;
 	if (_call_cpnc("-w", _str_cnfname, NULL) != 0)
 		return -1;
+	cnf_count = _file_exist(_make_path(_str_devname[0], _str_cnfname)) != 0;
 	return 0;
 }
 
@@ -922,8 +956,8 @@ static int _netConfTest_async(int)
 	pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, &oldstate);
 	retry = 0;
 lookup:
-	if (gethostbyname_r(update_url.c_str(), &hostbuf, buf, sizeof(buf), &host, &rslt) != 0) {
-		/* rslt holds the h_errno of the lookup */
+	if (gethostbyname_r(update_url.c_str(), &hostbuf, buf, sizeof(buf), &host, &rslt) != 0 || host == NULL) {
+		/* rslt holds the h_errno of the lookup; a lookup that finds nothing may also return 0 with no host */
 		if (rslt == HOST_NOT_FOUND) {
 			rslt = NETCONF_HOST_NOT_FOUND;
 			goto done;

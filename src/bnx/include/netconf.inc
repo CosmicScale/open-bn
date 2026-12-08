@@ -73,7 +73,7 @@ native netConfGetCount();
 native netConfGetDesc(index, buf[]);
 /* Returns 1: the network adaptor is the one device. */
 native netConfGetDevCount();
-/* Copies the name of the network adaptor into buf as a packed string. */
+/* Copies the name of the network adaptor into buf as a packed string: buf needs 8 cells. */
 native netConfGetDevDesc(index, buf[]);
 /* Returns the value of item (1-8), -1 for another item. */
 native netConfGetValue(item);
