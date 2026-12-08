@@ -90,7 +90,7 @@ static pthread_t cmd_tid;
 static sem_t cmd_sem;          /* posted for each operation */
 static int (*cmd_func)(int);   /* the operation that runs, 0 when idle */
 static int cmd_alive;          /* the thread loops while it is set */
-static volatile int cmd_dead;  /* the thread did not start or stopped at its start: no operation can run */
+static volatile int cmd_dead;  /* the thread did not start or stopped at its start: no operation runs */
 static int cmd_cancel;         /* set by netConfCancel: no operation is started any more */
 static int cmd_rslt;           /* the result of the last operation */
 static volatile int cmd_size;  /* the bytes the operation copies in all, 0 when it does not count them */
@@ -299,29 +299,48 @@ static int _file_mkdir_size()
 #define MC_ATTR_DUP_PROHIBIT 0x0008
 
 /*
- * Creates the backup directory dir on a memory card, protected from copying, with an empty file name and the icon
+ * Fills the backup directory dir on a memory card: protects it from copying, adds an empty file name and the icon
  * files. icon.sys is copied as "_icon.sys", for the caller to rename once the settings are in place.
  */
-static int _file_mkdir(const char *dir, const char *name)
+static int _file_fill(const char *dir, const char *name)
 {
 	char path[256];
 	unsigned short attr;
 	int ret;
 
-	if ((ret = BBmkdirCPP(dir, 0777)) >= 0) {
-		sprintf(path, "%s/%s", dir, name);
-		if ((ret = BBgetMCattrCPP(dir, &attr)) < 0)
-			return ret;
-		if ((ret = BBsetMCattrCPP(dir, attr | MC_ATTR_DUP_PROHIBIT)) < 0)
-			return ret;
-		if ((ret = _file_touch(path)) < 0)
-			return ret;
-		if ((ret = _file_copy(dir, "linux:/opt0/bn/netconf", "bnsettings.ico")) < 0)
-			return ret;
-		if ((ret = _file_copy_temp(dir, "linux:/opt0/bn/netconf", "icon.sys")) < 0) /* redundant as written */
-			return ret;
-	}
-	return ret;
+	sprintf(path, "%s/%s", dir, name);
+	if ((ret = BBgetMCattrCPP(dir, &attr)) < 0)
+		return ret;
+	if ((ret = BBsetMCattrCPP(dir, attr | MC_ATTR_DUP_PROHIBIT)) < 0)
+		return ret;
+	if ((ret = _file_touch(path)) < 0)
+		return ret;
+	if ((ret = _file_copy(dir, "linux:/opt0/bn/netconf", "bnsettings.ico")) < 0)
+		return ret;
+	return _file_copy_temp(dir, "linux:/opt0/bn/netconf", "icon.sys");
+}
+
+/* Creates the backup directory dir on a memory card and fills it (_file_fill). */
+static int _file_mkdir(const char *dir, const char *name)
+{
+	int ret;
+
+	if ((ret = BBmkdirCPP(dir, 0777)) < 0)
+		return ret;
+	return _file_fill(dir, name);
+}
+
+/* Returns 1 if the backup directory dir holds its icon, as icon.sys or as the "_icon.sys" of a backup in progress. */
+static int _mc_has_icon(const char *dir)
+{
+	char path[256];
+	struct stat st;
+
+	sprintf(path, "%s/icon.sys", dir);
+	if (BBlstatCPP(path, &st) == 0)
+		return 1;
+	sprintf(path, "%s/_icon.sys", dir);
+	return BBlstatCPP(path, &st) == 0;
 }
 
 /*
@@ -533,16 +552,19 @@ static void _thread_cleanup(void *)
 		cmd_rslt = NETCONF_CANCELED;
 		cmd_func = 0;
 	}
+	cmd_kill = 0;
 	_call_netcfg("-t", NULL);
 	setresuid(cmd_ruid, cmd_euid, cmd_suid);
 }
 
-/* The thread cannot run operations: refuses the next ones and ends the one already accepted with -1. */
+/*
+ * The thread cannot run operations: refuses the next ones. An operation accepted before is left in cmd_func, where
+ * netConfSync and netConfCancel ignore it, so that one accepted at the same time cannot stay busy.
+ */
 static void *_thread_failed()
 {
-	cmd_dead = 1;
 	cmd_rslt = -1;
-	cmd_func = 0;
+	cmd_dead = 1;
 	return NULL;
 }
 
@@ -587,6 +609,7 @@ extern "C" void Init()
 	NaviMenu::Enable(false);
 	sem_init(&cmd_sem, 0, 0);
 	cmd_alive = 1;
+	cmd_func = 0;
 	cmd_cancel = 0;
 	cmd_dead = 0;
 	if (pthread_create(&cmd_tid, NULL, _thread_main, NULL) != 0)
@@ -622,16 +645,18 @@ static cell AMX_NATIVE_CALL _netConfInit(AMX *amx, cell *params)
  */
 static cell AMX_NATIVE_CALL _netConfCancel(AMX *amx, cell *params)
 {
-	int busy = cmd_func != 0;
+	int busy = cmd_func != 0 && cmd_dead == 0;
 
 	if (busy) {
-		pid_t pid;
+		/*
+		 * Read once, before the cancel: the thread clears cmd_pid when the program ends (kill(0) would signal bn
+		 * itself), and once canceled it runs ps2netcfg -t, which must not be killed.
+		 */
+		pid_t pid = cmd_kill != 0 ? cmd_pid : 0;
 
 		cmd_cancel = 1;
 		pthread_cancel(cmd_tid);
-		/* read once: the thread clears cmd_pid when the program ends, and kill(0) would signal bn itself */
-		pid = cmd_pid;
-		if (pid > 0 && cmd_kill != 0)
+		if (pid > 0)
 			kill(pid, SIGTERM);
 	}
 	return busy;
@@ -641,7 +666,7 @@ static cell AMX_NATIVE_CALL _netConfCancel(AMX *amx, cell *params)
 static cell AMX_NATIVE_CALL _netConfSync(AMX *amx, cell *params)
 {
 	cell *progress;
-	int busy = cmd_func != 0;
+	int busy = cmd_func != 0 && cmd_dead == 0;
 
 	if (amx_GetAddr(amx, params[1], &progress) != AMX_ERR_NONE)
 		return busy;
@@ -808,9 +833,9 @@ static int _netConfBackup_async(int)
 	int format;
 	int rslt;
 
-	/* overwriting a backup needs no free space: only a new directory does */
+	/* overwriting a backup needs no free space: only the icon files of a new or incomplete directory do */
 	sprintf(path, "mc%1d0:/%s", cmd_slot, _str_mcname);
-	rslt = __check_memoca(&format, BBlstatCPP(path, &st) < 0);
+	rslt = __check_memoca(&format, !_mc_has_icon(path));
 	if (rslt < 0)
 		return rslt;
 	sprintf(path, "mc%1d0:/%s/icon.sys", cmd_slot, _str_mcname);
@@ -839,12 +864,13 @@ static int _netConfBackup_async(int)
 		cmd_size += rslt;
 		if (_file_mkdir(path, _str_mcname) != 0)
 			return -1;
-	} else if (_file_rename(path, "icon.sys", "_icon.sys") < 0) {
-		/* an interrupted backup leaves the icon renamed away: go on with it */
-		char icon[256];
-
-		sprintf(icon, "%s/_icon.sys", path);
-		if (BBlstatCPP(icon, &st) < 0)
+	} else if (_file_rename(path, "icon.sys", "_icon.sys") < 0 && !_mc_has_icon(path)) {
+		/* a backup interrupted while it made the directory left it without its icon: fill it again */
+		rslt = _file_mkdir_size();
+		if (rslt < 0)
+			return -1;
+		cmd_size += rslt;
+		if (_file_fill(path, _str_mcname) != 0)
 			return -1;
 	}
 	if (_file_copy(path, "linux:/var/ps2/network/mc", _str_cnfname) != 0)
