@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include <sys/ioctl.h>
 #include <linux/soundcard.h>
+#include <pthread.h>
 #include <string>
 #include "xml/xml_filedescriptor.h"
 #include "thread/thposixthread.h"
@@ -176,8 +177,34 @@ void bnDspExit()
 	dspSetupPre();
 }
 
+/* Thread running bnDspInit while the rest of the startup goes on; joined by SndExtension_Wait. */
+static pthread_t s_dspInitThread;
+static int s_dspInitRunning = 0;
+
+static void *SndDspInitThread(void *)
+{
+	bnDspInit();
+	return 0;
+}
+
+void SndExtension_Wait()
+{
+	if (s_dspInitRunning) {
+		pthread_join(s_dspInitThread, 0);
+		s_dspInitRunning = 0;
+	}
+}
+
+/*
+ * Opens /dev/dsp2 and runs bnDspInit on a thread of its own (directly if the
+ * thread cannot be started), so that the startup goes on while the built-in
+ * banks are sent to SPU2. SndExtension_Wait must be called before any other
+ * request to the sound driver.
+ */
 void SndExtension_Init()
 {
+	SndExtension_Wait();
+
 	if (g_dspFd >= 0) {
 		close(g_dspFd);
 		g_dspFd = -1;
@@ -193,11 +220,15 @@ void SndExtension_Init()
 		return;
 	}
 
-	bnDspInit();
+	if (pthread_create(&s_dspInitThread, 0, SndDspInitThread, 0) == 0)
+		s_dspInitRunning = 1;
+	else
+		bnDspInit();
 }
 
 void SndExtension_Exit()
 {
+	SndExtension_Wait();
 	bnDspExit();
 
 	if (g_dspFd >= 0) {
