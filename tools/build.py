@@ -203,8 +203,10 @@ def compile_cmds(src, cflags, asflags, d):
     is_cxx = src.endswith(('.cpp', '.cc'))
     flags = cflags.split()
     # the unit's -I before the kit's headers: a header of the unit is not hidden by a system header
-    # with the same name (glibc has an err.h, SSL-C has its own)
-    inc = ' '.join([INC_CXX if is_cxx else INC_C] + [f for f in flags if f.startswith('-I')] + [f'-I{KIT}/usr/include'])
+    # with the same name (glibc has an err.h, SSL-C has its own). The kit's headers are system headers:
+    # g++ 2.95 rejects in a user header the `char ip_opts[40]` member of `struct ip_opts` of <bits/in.h>,
+    # which every C++ unit including <netinet/in.h> reads (netconf.so).
+    inc = ' '.join([INC_CXX if is_cxx else INC_C] + [f for f in flags if f.startswith('-I')] + [f'-isystem {KIT}/usr/include'])
     rest = ' '.join(f for f in flags if not f.startswith('-I'))
     cc = f'{TOOL}/g++' if is_cxx else f'{TOOL}/gcc -Wimplicit-function-declaration'
     return (f'{cc} -B{TOOL}/ -S -O2 {inc} {rest} {FIXED_TIME} -Wp,-MD,{d}/out.d -o {d}/out.s {src}',

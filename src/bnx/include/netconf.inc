@@ -2,8 +2,9 @@
  * The natives of the netconf library (/opt0/bn/modules/netconf.so), in the order of its FuncTable: the network
  * settings, kept in /var/ps2/network/hdd/netcnf000.dat and copied to and from a memory card. netConfInit, netConfTest,
  * netConfDetect, netConfOpen, netConfClose, netConfDefault, netConfBackup, netConfRestore and netConfGetInfo start an
- * operation on the thread of the module and return 0, or -1 while another one runs; netConfSync follows it. index is
- * one of the saved configurations: there is one at most, and only netConfOpen reads index.
+ * operation on the thread of the module and return 0, or -1 while another one runs or after netConfCancel has stopped
+ * one; netConfSync follows it. index is one of the saved configurations: there is one at most, and only netConfOpen
+ * reads index. The thread starts when the module is loaded.
  */
 
 /* The items of netConfGetValue, netConfSetValue, netConfGetString and netConfSetString. */
@@ -38,9 +39,12 @@ const NETCONF_CANCELED = -14;      /* stopped by netConfCancel */
 const NETCONF_CARD_PS2 = 2;
 
 #pragma library "netconf"
-/* Starts the module and counts the saved configurations. */
+/* Lists the saved configurations again (ps2cpnc -l) and counts them. */
 native netConfInit();
-/* Stops the operation that runs; returns 1 if there was one. */
+/*
+ * Stops the operation that runs where it can be stopped (netConfDefault while it connects, netConfTest; the others run
+ * to their end) and kills the program it runs; returns 1 if there was one, and then no operation starts any more.
+ */
 native netConfCancel();
 /* Returns 1 while the operation runs; progress gets its percentage, then its result (0, or a negative error). */
 native netConfSync(&progress);
@@ -63,8 +67,14 @@ native netConfBackup(index, port, overwrite, format);
 native netConfRestore(index, port);
 /* Reads the address and the DNS servers of the running connection into the items. */
 native netConfGetInfo();
+/* Returns the number of saved configurations, 0 or 1. */
+native netConfGetCount();
+/* Returns 0 and writes nothing into buf. */
+native netConfGetDesc(index, buf[]);
 /* Returns 1: the network adaptor is the one device. */
 native netConfGetDevCount();
+/* Copies the name of the network adaptor into buf as a packed string: buf needs 8 cells. */
+native netConfGetDevDesc(index, buf[]);
 /* Returns the value of item (1-8), -1 for another item. */
 native netConfGetValue(item);
 native netConfSetValue(item, value);
