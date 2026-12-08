@@ -1010,7 +1010,7 @@ void TextIM::UpdateKeyboardType()
 		execl("/bin/loadkeys", "/bin/loadkeys", "-d", g_keymaps[SysOption.getKeyboardType()], 0);
 		_exit(1);
 	}
-	wait(&status);
+	waitpid(pid, &status, 0);
 }
 
 void TextIM::UpdateKbdRate(int type, int mode)
