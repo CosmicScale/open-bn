@@ -8,6 +8,5 @@
 
 float gmGetTableSin(int angle);
 float gmGetTableCos(int angle);
-void gmInitSinTable(void);
 
 #endif

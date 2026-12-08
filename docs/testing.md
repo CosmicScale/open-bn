@@ -74,6 +74,9 @@ programs from the PC on a random TCP port: a firewall on the PC must let it thro
   confirm and back buttons and `&btn_enter_name;` `circle` or `cross`, in attribute values and in the
   text of an element (one text node, as the scripts read it), with the setting of the moment the page
   is parsed; the predefined entities of XML are unchanged.
+- **`gmtrig_test`**: the sine table of the gm layer (`src/gfx/gmtrig.cpp`, written by
+  `tools/gen_sin_table.py`) against the formula computed with the console's libm, bit for bit, and
+  the folding of the other quarters of the turn and of the cosine onto the same entries.
 
 pfsd serves several clients at once, each with its own mount points, so the tests run next to `bn`.
 But pfsd refuses to open a partition raw while another client has it mounted, and `bn` keeps

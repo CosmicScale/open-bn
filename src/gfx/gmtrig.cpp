@@ -1,14 +1,14 @@
 /*
  * Sine/cosine lookup table of the gm layer.
  * Angles are fixed point: 0x10000 = full turn, 0x4000 = 90 degrees. The table
- * holds one quarter wave (16385 floats) and is filled once by gmInitSinTable.
+ * holds one quarter wave (16385 floats).
  */
 
-#include <math.h>
 #include "gmtrig.h"
 
-static float gmSinTable[16385];
-static int gmSinTableInit = 0;
+static const float gmSinTable[16385] = {
+#include "gmtrig_sin.inc"
+};
 
 /* Folds the angle onto the first quarter wave: sine is odd and
    sin(x) = sin(32768 - x). */
@@ -52,15 +52,4 @@ float gmGetTableCos(int angle)
 		idx = 32768 - idx;
 	t = gmSinTable[idx];
 	return sign ? -t : t;
-}
-
-void gmInitSinTable(void)
-{
-	int i;
-
-	if (gmSinTableInit)
-		return;
-	for (i = 0; i < 16385; i++)
-		gmSinTable[i] = (float)sin((float)i * 1.5707963267948966 / 16385.0);
-	gmSinTableInit = 1;
 }
