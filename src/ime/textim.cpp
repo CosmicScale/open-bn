@@ -1008,7 +1008,7 @@ void TextIM::UpdateKeyboardType()
 		return;
 	if (pid == 0) {
 		execl("/bin/loadkeys", "/bin/loadkeys", "-d", g_keymaps[SysOption.getKeyboardType()], 0);
-		exit(1);
+		_exit(1);
 	}
 	wait(&status);
 }
