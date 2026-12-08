@@ -322,8 +322,8 @@ static void appStartup()
 	LoadResource();
 	SndExtension_Wait();
 	appSysconfRead(1);
-	TextIM::Init();
-	TextIM::Shutdown();
+	/* Once: Sony's Init, Shutdown, Init only ran loadkeys again and reread
+	   the keymap it loaded, which Init now loads before the keyboard. */
 	TextIM::Init();
 	Error::Init();
 	s_bn = new BN(SysOption.getResWidth(), SysOption.getResHeight());
