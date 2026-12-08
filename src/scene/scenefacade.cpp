@@ -18,15 +18,14 @@ static gm_graph *s_graph;
 static int g_frameBuffer[4] = { -1, -1, -1, -1 };
 static int g_depthBuffer[4] = { -1, -1, -1, -1 };
 
-/* Creates the four accumulation buffers at decreasing resolution and the
-   sine table, then remembers the graph. */
+/* Creates the four accumulation buffers at decreasing resolution, then
+   remembers the graph. */
 void SceneInit(gm_graph &graph)
 {
 	g_accumBuffer[0] = graph.CreateColorBuffer(320, 224, 0);
 	g_accumBuffer[1] = graph.CreateColorBuffer(256, 256, 0);
 	g_accumBuffer[2] = graph.CreateColorBuffer(128, 128, 0);
 	g_accumBuffer[3] = graph.CreateColorBuffer(64, 64, 0);
-	gmInitSinTable();
 	s_graph = &graph;
 }
 

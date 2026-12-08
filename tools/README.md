@@ -54,6 +54,8 @@ Another version of clang-format formats differently: `tools/format.py` refuses i
 
 - **`gen_cloud_noise.py`**: Generate src/scene/cloud_noise.inc: the initializer of `s_noise` (src/scene/cloud.cpp).
   - `python3 tools/gen_cloud_noise.py            # rewrite src/scene/cloud_noise.inc`
+- **`gen_sin_table.py`**: Generate src/gfx/gmtrig_sin.inc: the initializer of `gmSinTable` (src/gfx/gmtrig.cpp).
+  - `python3 tools/gen_sin_table.py            # rewrite src/gfx/gmtrig_sin.inc`
 - **`gen_sqlite.sh`**: Regenerates the generated source files of SQLite 2.7.2 in ref/sqlite-2.7.2/gen/
 
 ## Environment
