@@ -77,6 +77,12 @@ programs from the PC on a random TCP port: a firewall on the PC must let it thro
 - **`gmtrig_test`**: the sine table of the gm layer (`src/gfx/gmtrig.cpp`, written by
   `tools/gen_sin_table.py`) against the formula computed with the console's libm, bit for bit, and
   the folding of the other quarters of the turn and of the cosine onto the same entries.
+- **`covers_test`**: the cover archive (`src/image/coverarchive.cpp`, `src/image/tim2cover.c`,
+  `docs/covers.md`): the header, pixels and palette of the TIM2 file, with transparency; an image of 200
+  colors whose channels are multiples of 8 kept exactly, and one of more colors using all 256 entries; a
+  PNG of 64 x 32 written as a file of 256 x 128 with its colors and opaque alpha, with no temporary file
+  left, then removed; nothing written from a missing or broken PNG; the URLs of jackets mapped to the
+  archive and the others left alone.
 
 pfsd serves several clients at once, each with its own mount points, so the tests run next to `bn`.
 But pfsd refuses to open a partition raw while another client has it mounted, and `bn` keeps
