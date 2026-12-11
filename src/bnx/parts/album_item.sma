@@ -275,6 +275,7 @@ public album_item()
     new Float:aspect = 1.33333;
     new given_tex;
     new tex;
+    new fading_out; /* the old cover is fading out before the new one is shown */
     GetColor(obj, red, green, blue, alpha);
     SetColor(obj, red, green, blue, 0.0);
     new index = init_item(obj);
@@ -297,6 +298,8 @@ public album_item()
                 set_cover(given_tex, aspect);
                 AnimColor(obj, 1.0, 1.0, 1.0, g_alpha, g_fade_time, 0.0, ANIM_FUNC_LINEAR);
                 state = COVER_SHOWN;
+                fading_out = 0;
+                g_update_mask = g_update_mask | UPDATE_FADE;
             }
         }
         while (RecvMessageStr(msg, url, 256))
@@ -341,6 +344,7 @@ public album_item()
                     /* the old cover fades out, and "FADE" waits for the new one */
                     AnimColor(obj, 1.0, 1.0, 1.0, 0.0, 100.0, 0.0, ANIM_FUNC_LINEAR);
                     g_update_mask = g_update_mask & ~UPDATE_FADE;
+                    fading_out = 1;
                 }
                 aspect = 1.0 * imgTexOrgWidth() / imgTexOrgHeight();
                 tex = imgTexID();
@@ -355,8 +359,10 @@ public album_item()
                 }
             }
         }
-        if (tex && state >= COVER_DECODED && index >= 0 && ANIM_DONE == AnimGetState(obj, ANIM_COLOR))
+        /* a cover is shown as soon as it is ready; only an old cover fading out is waited for */
+        if (tex && state >= COVER_DECODED && index >= 0 && (!fading_out || ANIM_DONE == AnimGetState(obj, ANIM_COLOR)))
         {
+            fading_out = 0;
             set_cover(tex, aspect);
             AnimColor(obj, 1.0, 1.0, 1.0, g_alpha, g_fade_time, 0.0, ANIM_FUNC_LINEAR);
             state = COVER_SHOWN;
