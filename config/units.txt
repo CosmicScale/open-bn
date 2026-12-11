@@ -345,6 +345,7 @@ src/image/rawimggenerator.cpp | -g | -g2
 src/image/imagergba.cpp | -g | -g2
 src/image/quant_palette.cpp | -g | -g2
 src/image/tim2cover.c
+src/image/coverarchive.cpp | -fno-exceptions -DNDEBUG
 src/image/eiclfile.cpp | -g | -g2
 src/image/eiclmemory.cpp | -g | -g2
 src/image/imgopavgzoom.cpp | -g | -g2

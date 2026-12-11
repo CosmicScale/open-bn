@@ -12,6 +12,10 @@
 #include <malloc.h>
 #include <errno.h>
 #include "lib/scepfsd.h"
+#include <sys/stat.h>
+#include <unistd.h>
+#include "lib/resuid.h"
+#include "image/coverarchive.h"
 
 /* Copies the ContentInfo and GameContentInfo blobs by value; mkpl becomes the
    m_patList list. */
@@ -307,6 +311,48 @@ err:
 	if (ret != -27617)
 		m_foundFsHandle->Mount(0, m_buf1, 0, "hdd0", m_patName);
 	return ret;
+}
+
+/* Writes the cover of the installed partition into the cover archive from res/jkt_001.png, through a copy
+   beside the archive: here the partition is mounted by the installer. The buffers of the icon, written by
+   WritePatInfo, are freed first, to leave the decoding their memory. The thread runs as root meanwhile, as the
+   archive belongs to root. Without a jacket, or on an error, the game is left without a cover (one of an
+   earlier install is removed) and the install goes on. */
+void TRYInstaller::WriteCover()
+{
+	char path[256];
+	char buf[4096];
+	uid_t ruid, euid, suid;
+	FILE *f;
+	int fd;
+	int n = 0;
+	int ok = 0;
+	int i;
+
+	for (i = 0; i < m_allocCount; i++)
+		free(m_allocArray[i]);
+	free(m_allocArray);
+	m_allocArray = 0;
+	m_allocCount = 0;
+	if (getresuid(&ruid, &euid, &suid) != 0 || setresuid(0, 0, 0) != 0)
+		return;
+	fd = m_foundFsHandle->Open("res/jkt_001.png", 1, 0);
+	if (fd >= 0) {
+		mkdir(bnCoverDir, 0755);
+		snprintf(path, sizeof(path), "%s/.%s.png", bnCoverDir, m_patName);
+		f = fopen(path, "wb");
+		ok = f != 0;
+		while (ok && (n = m_foundFsHandle->Read(fd, buf, sizeof(buf))) > 0)
+			ok = fwrite(buf, n, 1, f) == 1;
+		m_foundFsHandle->Close(fd);
+		if (f != 0 && fclose(f) != 0)
+			ok = 0;
+		ok = ok && n == 0 && CoverArchiveWrite(m_patName, path) == 0;
+		unlink(path);
+	}
+	if (!ok)
+		CoverArchiveRemove(m_patName);
+	setresuid(ruid, euid, suid);
 }
 
 /* Reads the format of m_pfsName into m_format.type; on failure clears the name
