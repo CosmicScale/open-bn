@@ -620,13 +620,11 @@ load_game_info(side, result, mode, title[], group[], id[], &selected)
         jackets = "1";
         if (atoi(jackets) >= 1 && atoi(jackets) <= 999)
         {
+            /* the cover comes from the cover archive; a game without one gets the default icon */
+            new icon[64];
+            get_tag_attr("IMG", "default_icon", "src", icon, 64);
+            SendMessageStr(thumb, TAG("DFLT"), icon);
             append_string(g_text, "/jkt_001.png", 64);
-            new file_mode;
-            new file_size;
-            if (0 != fileLstat(g_text, file_mode, file_size))
-            {
-                get_tag_attr("IMG", "default_icon", "src", g_text, 64);
-            }
         }
         else
         {
