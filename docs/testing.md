@@ -73,6 +73,12 @@ programs from the PC on a random TCP port: a firewall on the PC must let it thro
   the folding of the other quarters of the turn and of the cosine onto the same entries.
 - **`tm_alloc_test`**: the GS allocator of the textures (`src/gfx/tm_mgr.c`): small images and CLUTs
   take only the blocks they span, and live blocks never overlap.
+- **`covers_test`**: the cover archive (`src/image/coverarchive.cpp`, `src/image/tim2cover.c`,
+  `docs/covers.md`): the header, pixels and palette of the TIM2 file, with transparency; an image of 200
+  colors whose channels are multiples of 8 kept exactly, and one of more colors using all 256 entries; a
+  PNG of 64 x 32 written as a file of 256 x 128 with its colors and opaque alpha, with no temporary file
+  left, then removed; nothing written from a missing or broken PNG; the URLs of jackets mapped to the
+  archive and the others left alone.
 
 ## When a test goes wrong
 
