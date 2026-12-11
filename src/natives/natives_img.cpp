@@ -34,6 +34,7 @@
 #include "gfx/font.h"
 #include "http/httpfile.h"
 #include "image/thimagedecoder.h"
+#include "image/coverarchive.h"
 #include "gfx/texture.h"
 #include "xml/xml_filedescriptor.h"
 
@@ -230,6 +231,7 @@ static cell AMX_NATIVE_CALL n_imgDecStart(AMX *amx, cell *params)
 	ImgData *img;
 
 	GetSceneWindow(amx)->MakeFullPath(url);
+	CoverArchiveMapUrl(url);
 	amx_GetUserData(amx, TAG_PSCR, (void **)&sa);
 	img = ScriptImgData(sa);
 	if (img != 0) {

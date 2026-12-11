@@ -21,6 +21,7 @@
 #include "thread/commandinfo.h"
 #include "thread/thposixthread.h"
 #include "app/bnapp.h"
+#include "image/coverarchive.h"
 
 /* Name table (1024 entries): type 1 = 'P'/'C' entry, 2 = data. */
 struct NameRec {
@@ -150,6 +151,8 @@ int bnDeleteApplication(char *path)
 	sprintf(g_appPathBuf, "hdd0:%s", path + 5);
 	int ret = scepfsRemove(g_appPathBuf);
 	BBpfsClearDisableMounter();
+	if (ret >= 0)
+		CoverArchiveRemove(s.c_str());
 	restoreUid();
 	return ret;
 }
@@ -170,6 +173,7 @@ int bnUninstallApplication(char *path)
 	unsigned int n = s.find_first_not_of('/', 0);
 	if (n != 0 && n != (unsigned int)-1)
 		s.erase(0, n);
+	string part = s;
 
 	for (i = 0; i < g_appSlotCount; i++) {
 		if (strcmp(s.c_str(), g_appSlots[i].src->name) == 0) {
@@ -206,6 +210,8 @@ int bnUninstallApplication(char *path)
 				break;
 		}
 	}
+	if (ret >= 0)
+		CoverArchiveRemove(part.c_str());
 	restoreUid();
 	return ret;
 }
