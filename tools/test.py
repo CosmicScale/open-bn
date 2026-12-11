@@ -34,6 +34,7 @@ TESTS = {
     'sysconf_test': ['tests/sysconf_test.cpp', 'tests/support/fakepfs.cpp'],
     'xml_entity_test': ['tests/xml_entity_test.cpp'],
     'gmtrig_test': ['tests/gmtrig_test.cpp'],
+    'covers_test': ['tests/covers_test.cpp'],
 }
 COMMON = ['tests/support/testutil.cpp', f'{UNITY}/unity.c']
 # -DSN_TARGET_PS2: the integer types of ref/small-fmt6/amx.h, as bn's units that include it

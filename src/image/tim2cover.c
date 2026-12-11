@@ -1,0 +1,357 @@
+/*
+ * Builds the TIM2 file of a cover of the Game Collection archive. The opaque colors are reduced to a
+ * palette by median cut on a histogram of 5 bits per channel; the transparent pixels share entry 0 and the
+ * partly transparent ones (the rounded corners of a cover) get one entry per level of alpha.
+ */
+
+#include <stdlib.h>
+#include <string.h>
+#include "tim2cover.h"
+
+#define BINS 32768      /* 5 bits per channel */
+#define LEVELS 8        /* levels of alpha for the partly transparent pixels */
+#define HEADER_SIZE 64  /* file header and picture header */
+#define CLUT_SIZE 1024  /* 256 colors of 4 bytes */
+
+/* A box of the median cut: bins[start .. start + count) of the present bins, and the pixels in them. */
+struct CutBox {
+	int start;
+	int count;
+	unsigned int pixels;
+	int axis;   /* channel with the widest range: 0 red, 1 green, 2 blue */
+	int range;  /* that range, in 5-bit steps */
+};
+
+static int binChannel(int bin, int axis)
+{
+	return (bin >> (10 - 5 * axis)) & 31;
+}
+
+/* Sets the axis and range of box from its bins. */
+static void measureBox(struct CutBox *box, const unsigned short *bins)
+{
+	int lo[3] = { 31, 31, 31 };
+	int hi[3] = { 0, 0, 0 };
+	int i, c, v;
+
+	for (i = box->start; i < box->start + box->count; i++) {
+		for (c = 0; c < 3; c++) {
+			v = binChannel(bins[i], c);
+			if (v < lo[c])
+				lo[c] = v;
+			if (v > hi[c])
+				hi[c] = v;
+		}
+	}
+	box->axis = 0;
+	for (c = 1; c < 3; c++)
+		if (hi[c] - lo[c] > hi[box->axis] - lo[box->axis])
+			box->axis = c;
+	box->range = hi[box->axis] - lo[box->axis];
+}
+
+/* Sorts the bins of box along its axis (counting sort on 32 values, stable) using tmp. */
+static void sortBox(const struct CutBox *box, unsigned short *bins, unsigned short *tmp)
+{
+	int start[32];
+	int i, v, n;
+
+	memset(start, 0, sizeof(start));
+	for (i = 0; i < box->count; i++)
+		start[binChannel(bins[box->start + i], box->axis)]++;
+	for (v = 0, n = 0; v < 32; v++) {
+		int c = start[v];
+
+		start[v] = n;
+		n += c;
+	}
+	for (i = 0; i < box->count; i++) {
+		unsigned short b = bins[box->start + i];
+
+		tmp[start[binChannel(b, box->axis)]++] = b;
+	}
+	memcpy(bins + box->start, tmp, box->count * sizeof(unsigned short));
+}
+
+/* Splits the opaque colors of hist into at most max boxes; returns how many. */
+static int cutBoxes(const unsigned short *hist, unsigned short *bins, int nbins, struct CutBox *boxes, int max)
+{
+	unsigned short *tmp;
+	int n = 1;
+
+	tmp = (unsigned short *)malloc(nbins * sizeof(unsigned short));
+	if (tmp == 0)
+		return 0;
+	boxes[0].start = 0;
+	boxes[0].count = nbins;
+	boxes[0].pixels = 0;
+	{
+		int i;
+
+		for (i = 0; i < nbins; i++)
+			boxes[0].pixels += hist[bins[i]];
+	}
+	measureBox(&boxes[0], bins);
+	while (n < max) {
+		struct CutBox *box = 0;
+		unsigned int best = 0;
+		unsigned int half, sum;
+		int i, cut;
+
+		/* the box whose pixels are spread the most */
+		for (i = 0; i < n; i++) {
+			unsigned int score = boxes[i].pixels * (unsigned int)boxes[i].range;
+
+			if (boxes[i].count > 1 && boxes[i].range > 0 && score >= best) {
+				best = score;
+				box = &boxes[i];
+			}
+		}
+		if (box == 0)
+			break;
+		sortBox(box, bins, tmp);
+		half = box->pixels / 2;
+		sum = 0;
+		for (cut = 0; cut < box->count - 1; cut++) {
+			sum += hist[bins[box->start + cut]];
+			if (sum >= half)
+				break;
+		}
+		/* bins [start, start + cut) stay, the rest moves to the new box; when the last bin holds half of the
+		   pixels, the loop ends without it and it is the one that moves */
+		if (sum >= half)
+			cut++;
+		boxes[n].start = box->start + cut;
+		boxes[n].count = box->count - cut;
+		boxes[n].pixels = box->pixels - sum;
+		box->count = cut;
+		box->pixels = sum;
+		measureBox(box, bins);
+		measureBox(&boxes[n], bins);
+		n++;
+	}
+	free(tmp);
+	return n;
+}
+
+static int binOf(const unsigned char *p)
+{
+	return (p[0] >> 3) << 10 | (p[1] >> 3) << 5 | p[2] >> 3;
+}
+
+/* Alpha 0-255 on the GS scale, 0x80 opaque. */
+static unsigned char gsAlpha(unsigned int a)
+{
+	return (unsigned char)((a * 128 + 127) / 255);
+}
+
+/*
+ * Reduces the RGBA pixels (alpha 0-255) of a width x height image, at most 256 x 256, to 8-bit indexes and
+ * a palette of 256 colors, and stores the cover file in *file (malloc, *size bytes): the layout of the
+ * cover archive. Returns 0, or -1 for a bad size or when memory runs out.
+ */
+int Tim2CoverEncode(const unsigned char *rgba, int width, int height, unsigned char **file, int *size)
+{
+	unsigned short *hist = 0;  /* pixels per bin, at most 0xffff */
+	unsigned short *bins = 0;
+	unsigned char *map = 0;
+	unsigned char *out = 0;
+	struct CutBox boxes[256];
+	unsigned int sum[256][4];  /* red, green, blue, pixels */
+	unsigned int level[LEVELS][5];  /* red, green, blue, alpha, pixels */
+	unsigned char clut[256][4];
+	int levelEntry[LEVELS];
+	int npix = width * height;
+	int nbins = 0;
+	int first;  /* first entry of the opaque colors */
+	int nboxes = 0;
+	int hasClear = 0;
+	int i, k, pass;
+	unsigned char *pixels;
+
+	if (width <= 0 || height <= 0 || width > 256 || height > 256)
+		return -1;
+	hist = (unsigned short *)calloc(BINS, sizeof(unsigned short));
+	if (hist == 0)
+		goto fail;
+	memset(level, 0, sizeof(level));
+	memset(clut, 0, sizeof(clut));
+
+	for (i = 0; i < npix; i++) {
+		const unsigned char *p = rgba + 4 * i;
+
+		if (p[3] < 8) {
+			hasClear = 1;
+		} else if (p[3] < 248) {
+			unsigned int *l = level[p[3] >> 5];
+
+			l[0] += p[0];
+			l[1] += p[1];
+			l[2] += p[2];
+			l[3] += p[3];
+			l[4]++;
+		} else {
+			unsigned short *h = &hist[binOf(p)];
+
+			if (*h != 0xffff)
+				(*h)++;
+		}
+	}
+
+	/* entry 0 for the transparent pixels, then one per level of alpha, then the opaque colors */
+	first = hasClear;
+	for (k = 0; k < LEVELS; k++) {
+		levelEntry[k] = -1;
+		if (level[k][4] != 0) {
+			unsigned int n = level[k][4];
+
+			levelEntry[k] = first;
+			clut[first][0] = (unsigned char)((level[k][0] + n / 2) / n);
+			clut[first][1] = (unsigned char)((level[k][1] + n / 2) / n);
+			clut[first][2] = (unsigned char)((level[k][2] + n / 2) / n);
+			clut[first][3] = gsAlpha((level[k][3] + n / 2) / n);
+			first++;
+		}
+	}
+
+	for (i = 0; i < BINS; i++)
+		if (hist[i] != 0)
+			nbins++;
+	if (nbins != 0) {
+		bins = (unsigned short *)malloc(nbins * sizeof(unsigned short));
+		if (bins == 0)
+			goto fail;
+		for (i = 0, k = 0; i < BINS; i++)
+			if (hist[i] != 0)
+				bins[k++] = (unsigned short)i;
+		nboxes = cutBoxes(hist, bins, nbins, boxes, 256 - first);
+		if (nboxes == 0)
+			goto fail;
+	}
+
+	/* the histogram has done its work: its memory goes to the map and the file */
+	free(hist);
+	hist = 0;
+	map = (unsigned char *)malloc(BINS);
+	out = (unsigned char *)malloc(HEADER_SIZE + npix + CLUT_SIZE);
+	if (map == 0 || out == 0)
+		goto fail;
+	for (k = 0; k < nboxes; k++)
+		for (i = boxes[k].start; i < boxes[k].start + boxes[k].count; i++)
+			map[bins[i]] = (unsigned char)k;
+
+	/* the colors of the boxes are the averages of their pixels; a second pass moves each bin to the
+	   nearest of those colors and averages again */
+	for (pass = 0; pass < 2; pass++) {
+		memset(sum, 0, sizeof(sum));
+		for (i = 0; i < npix; i++) {
+			const unsigned char *p = rgba + 4 * i;
+
+			if (p[3] >= 248) {
+				unsigned int *s = sum[map[binOf(p)]];
+
+				s[0] += p[0];
+				s[1] += p[1];
+				s[2] += p[2];
+				s[3]++;
+			}
+		}
+		for (k = 0; k < nboxes; k++) {
+			unsigned int n = sum[k][3];
+			unsigned char *c = clut[first + k];
+
+			if (n != 0) {
+				c[0] = (unsigned char)((sum[k][0] + n / 2) / n);
+				c[1] = (unsigned char)((sum[k][1] + n / 2) / n);
+				c[2] = (unsigned char)((sum[k][2] + n / 2) / n);
+			}
+			c[3] = 0x80;
+		}
+		if (pass == 1)
+			break;
+		for (i = 0; i < nbins; i++) {
+			int b = bins[i];
+			int r = binChannel(b, 0) * 8 + 4;
+			int g = binChannel(b, 1) * 8 + 4;
+			int bl = binChannel(b, 2) * 8 + 4;
+			int bestK = map[b];
+			int bestD;
+
+			/* a bin leaves its box only for a color strictly nearer: the distance is measured from the
+			   middle of the bin, so ties are common */
+			{
+				const unsigned char *c = clut[first + bestK];
+				int dr = r - c[0], dg = g - c[1], db = bl - c[2];
+
+				bestD = dr * dr + dg * dg + db * db;
+			}
+			for (k = 0; k < nboxes; k++) {
+				const unsigned char *c = clut[first + k];
+				int dr = r - c[0], dg = g - c[1], db = bl - c[2];
+				int d = dr * dr + dg * dg + db * db;
+
+				if (sum[k][3] != 0 && d < bestD) {
+					bestD = d;
+					bestK = k;
+				}
+			}
+			map[b] = (unsigned char)bestK;
+		}
+	}
+
+	pixels = out + HEADER_SIZE;
+	for (i = 0; i < npix; i++) {
+		const unsigned char *p = rgba + 4 * i;
+
+		if (p[3] < 8)
+			pixels[i] = 0;
+		else if (p[3] < 248)
+			pixels[i] = (unsigned char)levelEntry[p[3] >> 5];
+		else
+			pixels[i] = (unsigned char)(first + map[binOf(p)]);
+	}
+	memcpy(pixels + npix, clut, CLUT_SIZE);
+
+	/* "TIM2", version 4, 16-byte file header, one picture */
+	memset(out, 0, HEADER_SIZE);
+	memcpy(out, "TIM2", 4);
+	out[4] = 4;
+	out[6] = 1;
+	{
+		unsigned char *h = out + 16;
+		unsigned int total = 48 + npix + CLUT_SIZE;
+
+		h[0] = total;
+		h[1] = total >> 8;
+		h[2] = total >> 16;
+		h[3] = total >> 24;
+		h[4] = CLUT_SIZE & 0xff;
+		h[5] = CLUT_SIZE >> 8;
+		h[8] = npix;
+		h[9] = npix >> 8;
+		h[10] = npix >> 16;
+		h[12] = 48;          /* header size */
+		h[15] = 1;           /* 256 colors */
+		h[17] = 1;           /* mipmap levels */
+		h[18] = 0x83;        /* 32-bit colors in linear order */
+		h[19] = 5;           /* 8-bit indexed */
+		h[20] = width;
+		h[21] = width >> 8;
+		h[22] = height;
+		h[23] = height >> 8;
+	}
+
+	free(hist);
+	free(bins);
+	free(map);
+	*file = out;
+	*size = HEADER_SIZE + npix + CLUT_SIZE;
+	return 0;
+
+fail:
+	free(hist);
+	free(bins);
+	free(map);
+	free(out);
+	return -1;
+}
