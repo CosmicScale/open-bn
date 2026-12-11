@@ -266,6 +266,7 @@ int TRYInstManager::StartInstall()
 	r = inst->WritePatInfo();
 	if (r < 0)
 		goto fail;
+	inst->WriteCover();
 	delete inst;
 	pthread_mutex_lock(&m_mutex);
 	SetStatus(TRYINST_SET_STATE, TRYINST_STATE_DONE);
