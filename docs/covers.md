@@ -10,8 +10,9 @@ lookup in the image cache and no mount of the game's partition while the album s
 part of its resource path `pfs:/<partition>/res` (for example `PP.SLES-51496.01.BREATH_OF_FIRE.tm2`).
 `/opt0` is the ext2 partition `__linux.4`.
 
-When a page asks for `pfs:/<partition>/res/jkt_001.png`, `imgDecStart` loads this file instead; the PNG is
-never read. If the file is missing the load fails and the page shows its default icon.
+When a page asks for `pfs:/<partition>/res/jkt_001.png`, `imgDecStart` loads this file instead. If the file
+is missing, empty, truncated or has a header `bn` cannot read, `imgDecStart` decodes
+`res/jkt_001.png` as it did before the archive existed; if that fails too, the page shows its default icon.
 
 Subfolders of `/opt0/covers/` are reserved for other sizes of the same covers.
 
@@ -55,7 +56,7 @@ cover from the width and height of the file.
   copies `res/jkt_001.png` next to the archive, decodes it, reduces it to 256 colors and writes the file.
   Without a jacket, or when it cannot be converted, it removes the file of an earlier install.
 
-A file is written under a temporary name and then renamed, so a reader never sees half of it. A game that installs
-itself to the hard disk from its own disc gets no file and shows the default icon.
+A file is written under a temporary name and then renamed, so a reader never sees half of it. A game without a
+file, for example one that installs itself to the hard disk from its own disc, shows its `jkt_001.png`.
 
 Removing a game from `bn` (`bnUninstallApplication`, `bnDeleteApplication`) removes its file too.

@@ -620,7 +620,7 @@ load_game_info(side, result, mode, title[], group[], id[], &selected)
         jackets = "1";
         if (atoi(jackets) >= 1 && atoi(jackets) <= 999)
         {
-            /* the cover comes from the cover archive; a game without one gets the default icon */
+            /* the cover comes from the cover archive, or from the jacket; without either, the default icon */
             new icon[64];
             get_tag_attr("IMG", "default_icon", "src", icon, 64);
             SendMessageStr(thumb, TAG("DFLT"), icon);
