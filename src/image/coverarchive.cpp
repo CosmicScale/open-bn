@@ -229,6 +229,18 @@ bool CoverArchivePartition(const string &url, string &partition)
 	return true;
 }
 
+/* Whether the archive file read for the jacket URL (size bytes at file) was made for an older partition of the
+   same name: the ctime in its bytes 8-15 is not the one of the partition in the session map, compared without
+   the first byte, as the import compares it. A partition out of the map, or no map, keeps its file. */
+bool CoverArchiveStale(const string &jacket, const unsigned char *file, unsigned int size)
+{
+	unsigned char ctime[8];
+	string part;
+
+	return size >= 16 && CoverArchivePartition(jacket, part) && CoverMapFind(part.c_str(), ctime)
+	    && memcmp(file + 9, ctime + 1, 7) != 0;
+}
+
 /* The session map: the partitions of the last listing of hdd0: by the hash of their name, with their ctime.
    Readers take the lock only to look one up; a new map replaces the pointer. */
 struct CoverMapEntry {
