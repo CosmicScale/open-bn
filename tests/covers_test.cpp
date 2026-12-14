@@ -286,8 +286,11 @@ static void test_encode_refuses_size(void)
 	TEST_ASSERT_EQUAL_INT(-1, Tim2CoverEncode(rgba, 0, 1, 0, &f, &size));
 }
 
-/* A 64 x 32 PNG, red on the left and green on the right, gives a file of 256 x 128 with the same colors and
-   no temporary file left; removing it removes the file. */
+static const unsigned char g_writeCtime[8] = { 0, 7, 6, 5, 4, 3, 0xea, 0x07 };
+
+/* A 64 x 32 PNG, red on the left and green on the right, gives a file of 256 x 128 with the same colors and the
+   ctime given, no temporary file left, and makes the files encoded before stale; removing it removes the
+   file. */
 static void test_write_and_remove(void)
 {
 	char png[512];
@@ -295,15 +298,18 @@ static void test_write_and_remove(void)
 	string s;
 	const unsigned char *d;
 	const unsigned char *c;
-	unsigned int w, h;
+	unsigned int w, h, gen;
 
 	path(png, "jacket.png");
 	writePng(png, 64, 32, redGreen);
-	TEST_ASSERT_EQUAL_INT(0, CoverArchiveWrite("PP.TEST.01", png));
+	gen = CoverArchiveGeneration();
+	TEST_ASSERT_EQUAL_INT(0, CoverArchiveWrite("PP.TEST.01", png, g_writeCtime));
+	TEST_ASSERT_TRUE(gen != CoverArchiveGeneration());
 	path(tm2, "PP.TEST.01.tm2");
 	s = readFile(tm2);
 	TEST_ASSERT_TRUE(s.size() > 64);
 	d = (const unsigned char *)s.data();
+	TEST_ASSERT_EQUAL_HEX8_ARRAY(g_writeCtime, d + 8, 8);
 	w = le16(d + 36);
 	h = le16(d + 38);
 	TEST_ASSERT_EQUAL_UINT(256, w);
@@ -330,14 +336,14 @@ static void test_write_fails_cleanly(void)
 	FILE *f;
 
 	path(png, "missing.png");
-	TEST_ASSERT_EQUAL_INT(-1, CoverArchiveWrite("PP.MISSING", png));
+	TEST_ASSERT_EQUAL_INT(-1, CoverArchiveWrite("PP.MISSING", png, g_writeCtime));
 	TEST_ASSERT_FALSE(exists("PP.MISSING.tm2"));
 	path(png, "broken.png");
 	f = fopen(png, "wb");
 	TEST_ASSERT_NOT_NULL(f);
 	fwrite("\x89PNG\r\n\x1a\nbroken", 14, 1, f);
 	fclose(f);
-	TEST_ASSERT_EQUAL_INT(-1, CoverArchiveWrite("PP.BROKEN", png));
+	TEST_ASSERT_EQUAL_INT(-1, CoverArchiveWrite("PP.BROKEN", png, g_writeCtime));
 	TEST_ASSERT_FALSE(exists("PP.BROKEN.tm2"));
 	TEST_ASSERT_EQUAL_INT(0, temps());
 	unlink(png);

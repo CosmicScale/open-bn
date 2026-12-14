@@ -316,12 +316,15 @@ err:
 /* Writes the cover of the installed partition into the cover archive from res/jkt_001.png, through a copy
    beside the archive: here the partition is mounted by the installer. The buffers of the icon, written by
    WritePatInfo, are freed first, to leave the decoding their memory. The thread runs as root meanwhile, as the
-   archive belongs to root. Without a jacket, or on an error, the game is left without a cover (one of an
-   earlier install is removed) and the install goes on. */
+   archive belongs to root. The cover carries the ctime of the partition, as the import lists it. Without a
+   jacket, or on an error, the game is left without a cover (one of an earlier install is removed) and the
+   install goes on. */
 void TRYInstaller::WriteCover()
 {
 	char path[256];
 	char buf[4096];
+	char part[64];
+	TRY_stat st;
 	uid_t ruid, euid, suid;
 	FILE *f;
 	int fd;
@@ -347,7 +350,8 @@ void TRYInstaller::WriteCover()
 		m_foundFsHandle->Close(fd);
 		if (f != 0 && fclose(f) != 0)
 			ok = 0;
-		ok = ok && n == 0 && CoverArchiveWrite(m_patName, path) == 0;
+		snprintf(part, sizeof(part), "hdd0:%s", m_patName);
+		ok = ok && n == 0 && scepfsGetstat(part, &st) >= 0 && CoverArchiveWrite(m_patName, path, st.ctime) == 0;
 		unlink(path);
 	}
 	if (!ok)

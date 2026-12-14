@@ -22,14 +22,17 @@
 const char *bnCoverDir = "/opt0/covers";
 
 /* The lock of the archive, taken only around a rename, an unlink and the removal of temporary files, never
-   while a lock of bn is held: the generation counts the files removed, so that a file encoded before a game was
-   deleted is not renamed after; writers counts the temporary files being written. */
+   while a lock of bn is held: the generation counts the files removed and the
+   files written by an install, so that a file encoded before is not renamed after; writers counts the temporary
+   files being written. */
 static pthread_mutex_t g_coverLock = PTHREAD_MUTEX_INITIALIZER;
 static unsigned int g_generation;
 static int g_writers;
 
-/* The TIM2 file of the decoded image, encoded while the decoder still holds its pixels. */
+/* The TIM2 file of the decoded image, encoded while the decoder still holds its pixels, with the ctime of the
+   partition. */
 struct CoverJob {
+	const unsigned char *ctime;
 	unsigned char *file;
 	int size;
 };
@@ -57,7 +60,7 @@ static void decoded(theImageDecoder::decoded_result result, int, int count, theI
 	/* alpha to the GS scale, as thImageDecoder does for the pages */
 	for (i = 0, a = (unsigned char *)planes[0] + 3; i < width * height; i++, a += 4)
 		*a = (unsigned int)(*a + 1) >> 1;
-	if (Tim2CoverEncode((const unsigned char *)planes[0], width, height, 0, &job->file, &job->size) != 0)
+	if (Tim2CoverEncode((const unsigned char *)planes[0], width, height, job->ctime, &job->file, &job->size) != 0)
 		job->file = 0;
 }
 
@@ -72,8 +75,10 @@ unsigned int CoverArchiveGeneration(void)
 }
 
 /* Writes file as the archive file of partition: under a temporary name of its writer (".<partition>.<pid>.tm2",
-   each thread has its pid), synced, then renamed, unless gen is given and a file was removed since it was read
-   (the generation changed). Returns 0, or -1 when /opt0 is short of space or the file cannot be written. */
+   each thread has its pid), synced, then renamed, unless gen is given and a file was removed or written without
+   a generation since it was read (the generation changed). Without gen (an install) the rename changes the
+   generation, so that a file encoded before is not renamed over this one. Returns 0, or -1 when /opt0 is short
+   of space or the file cannot be written. */
 int CoverArchiveStore(const char *partition, const unsigned char *file, int size, const unsigned int *gen)
 {
 	char path[256];
@@ -103,7 +108,8 @@ int CoverArchiveStore(const char *partition, const unsigned char *file, int size
 	if (!ok || rename(tmp, path) != 0) {
 		unlink(tmp);
 		ok = 0;
-	}
+	} else if (gen == 0)
+		g_generation++;
 	g_writers--;
 	pthread_mutex_unlock(&g_coverLock);
 	return ok ? 0 : -1;
@@ -140,10 +146,10 @@ int CoverArchiveCleanTemps(void)
 }
 
 /*
- * Writes the cover of partition from the image file image, fitted in 256 x 256 (CoverArchiveStore). Returns 0,
- * or -1 when the image cannot be decoded or the file cannot be written.
+ * Writes the cover of partition from the image file image, fitted in 256 x 256, with ctime (8 bytes) in its
+ * header (CoverArchiveStore). Returns 0, or -1 when the image cannot be decoded or the file cannot be written.
  */
-int CoverArchiveWrite(const char *partition, const char *image)
+int CoverArchiveWrite(const char *partition, const char *image, const unsigned char *ctime)
 {
 	_ImgDecStatus status;
 	CoverJob job;
@@ -152,6 +158,7 @@ int CoverArchiveWrite(const char *partition, const char *image)
 	if (!fits(strlen(partition)))
 		return -1;
 	theLocalFileIO().RegisterFileIOFunctions(FOPEN, FCLOSE, FSEEK, FREAD, FWRITE, filesize, FTELL);
+	job.ctime = ctime;
 	job.file = 0;
 	job.size = 0;
 	status.cancel = 0;

@@ -19,7 +19,7 @@ enum CoverFallback {
 	COVER_NO_MEMORY     /* no buffer for the file or no texture */
 };
 
-int CoverArchiveWrite(const char *partition, const char *image);
+int CoverArchiveWrite(const char *partition, const char *image, const unsigned char *ctime);
 int CoverArchiveStore(const char *partition, const unsigned char *file, int size, const unsigned int *gen);
 int CoverArchiveRemove(const char *partition);
 unsigned int CoverArchiveGeneration(void);
