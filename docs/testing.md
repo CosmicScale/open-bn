@@ -29,50 +29,19 @@ programs from the PC on a random TCP port: a firewall on the PC must let it thro
 
 ## The tests
 
-- **`import_test`**: the Game Collection import (`bnGameImportStart`, `src/app/bnapp.cpp`) on a
-  disk in memory. `tests/support/fakepfs.cpp` defines the `scepfs*` calls, which in `bn` are weak
-  aliases of the pfsd client, so the import reads partitions, `SYSTEM.CNF`, `icon.sys` and
-  `info.sys` that each test builds. The tests check the rows of `sce_game` and `sce_game_scan`, and
-  which partitions an import reads again. A pfsd call the fake does not implement, an open for
-  writing and a file left open fail the test; like pfsd, the fake refuses to open a mounted
-  partition raw.
-- **`gettext_test`**: the pad-help labels of text input (`GetText`, `src/app/gettext.cpp`) read from the
-  `TEXT` elements of an `fg.xml` written in `/bntmp/test`, the built-in labels kept when the file
-  or an element is missing, and long labels cut to the 31 bytes the system script `fg` has room for.
-- **`amx_loader_test`**: the modules of the pages (`thXmlLoader`, `src/script/thxmlloader.cpp`),
-  loaded as `bn` loads a page, from pages written in `/bntmp/test`. The plain module is a small
-  program the test builds, written in `/opt0/bn/script/` under names starting with
-  `.amx_loader_test` (removed at the end, and by the runner whatever happened). A module named
-  `.amx` is loaded as it is, also through `file://opt0/...` and `/../`; it is refused outside
-  `/opt0/bn/script/` (also through a symbolic link), when it is not a whole AMX program
-  (signature, version, size, the blocks within its memory) and for a page from a CD-ROM or the
-  network; a plain program named `.bnx` is decrypted, and fails.
-- **`dnas_ar_test`**: the archive of a download package (`src/dnas/dnas_ar.c`) read from a file on
-  the disk in memory: members stored in plaintext (headers, bodies, skips, zero padding at the end,
-  truncated, personalized or overlong members), and the streams handed to the DNAS2 reader instead:
-  encrypted, truncated, or not starting with a valid member.
-- **`input_test`**: the confirm button on the inputs (`src/input/mypad.cpp`, `src/input/irrm.cpp`).
-  The pad reads its packets from a pipe, as the driver returns them for a DualShock 2 and for a
-  digital pad; the remote is given the keys it would decode. Circle and cross of the pad and of the
-  remote follow the setting, the DVD player keys (ENTER, STOP, PREVIOUS, ...) give the same buttons
-  with either setting, and the buttons of the remote reach the pages through the pad without being
-  swapped again.
-- **`sysconf_test`**: the confirm button in the system configuration (`src/app/syscnf.cpp`):
-  `[pad] enter` of `system.ini` on a `__sysconf` partition in memory (`fakepfs`, writable there),
-  read by `sysconf_read` together with the console's own configuration device, which is only read.
-  The value reaches `SysOption` and `GetSystemParam(720)`; values other than 0 and 1, and `enter`
-  outside `[pad]`, are ignored; the natives of the settings page refuse them; `systemini_write`
-  writes the whole file, adding `[pad]` to a file without it.
-- **`xml_entity_test`**: the entities of the buttons in the pages (`src/xml/xml_entitydeclmanager.cpp`),
-  parsed as the loader of the pages parses them: `&btn_enter;` and `&btn_back;` give the glyphs of the
-  confirm and back buttons and `&btn_enter_name;` `circle` or `cross`, in attribute values and in the
-  text of an element (one text node, as the scripts read it), with the setting of the moment the page
-  is parsed; the predefined entities of XML are unchanged.
-- **`gmtrig_test`**: the sine table of the gm layer (`src/gfx/gmtrig.cpp`, written by
-  `tools/gen_sin_table.py`) against the formula computed with the console's libm, bit for bit, and
-  the folding of the other quarters of the turn and of the cosine onto the same entries.
-- **`tm_alloc_test`**: the GS allocator of the textures (`src/gfx/tm_mgr.c`): small images and CLUTs
-  take only the blocks they span, and live blocks never overlap.
+- `import_test`: the Game Collection import (`src/app/bnapp.cpp`) on a disk in memory
+  (`tests/support/fakepfs.cpp`).
+- `gettext_test`: the pad-help labels of text input (`src/app/gettext.cpp`).
+- `amx_loader_test`: the modules of the pages (`src/script/thxmlloader.cpp`); it builds its plain module and
+  writes it in `/opt0/bn/script/` (removed at the end).
+- `dnas_ar_test`: the archive of a download package (`src/dnas/dnas_ar.c`).
+- `input_test`: the confirm button on the pad and the remote (`src/input/mypad.cpp`, `src/input/irrm.cpp`).
+- `sysconf_test`: the confirm button in `system.ini` (`src/app/syscnf.cpp`).
+- `xml_entity_test`: the button entities of the pages (`src/xml/xml_entitydeclmanager.cpp`).
+- `gmtrig_test`: the sine table of the gm layer (`src/gfx/gmtrig.cpp`).
+- `tm_alloc_test`: the GS allocator of the textures (`src/gfx/tm_mgr.c`).
+- `covers_test`: the cover archive and its converter (`src/image/coverarchive.cpp`,
+  `src/image/coverconvert.cpp`, `src/image/tim2cover.c`).
 
 ## When a test goes wrong
 

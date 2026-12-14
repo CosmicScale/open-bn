@@ -52,6 +52,7 @@
 #include "lib/mymalloc2.h"
 #include "gfx/texture.h"
 #include "image/thimagedecoder.h"
+#include "image/coverconvert.h"
 #include "scene/objecttable.h"
 #include "xml/xmlparse_ns.h"
 #include "app/module.h"
@@ -237,6 +238,7 @@ int main(int argc, char **argv)
 		appStartup();
 		appBootUi();
 		appFrameLoop();
+		CoverConvertStop();
 		appFadeOut();
 		appShutdown();
 		launcher();
@@ -503,7 +505,12 @@ static void appFrameLoop()
 		state = 0;
 		if (pPad0 != 0)
 			state = pPad0->GetFlags();
-		TextIM::Pad(pPad1 ? state | pPad1->GetFlags() : state);
+		if (pPad1 != 0)
+			state |= pPad1->GetFlags();
+		TextIM::Pad(state);
+		/* page loads (images, scripts, XML, models, icons) go through idle lists 0-4 (5 is the sound) */
+		CoverConvertFrame(state != 0,
+		    thPosixThread::queuedThreads(5) != 0 || thImageDecoder::InstanceCount() != 0);
 
 		Biff::Run();
 		HttpFile::Sync();

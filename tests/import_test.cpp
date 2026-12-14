@@ -6,13 +6,19 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
+#include <sys/stat.h>
 #include "unity.h"
 #include "app/bnapp.h"
 #include "fs/bbmount.h"
+#include "image/coverarchive.h"
+#include "image/coverconvert.h"
 #include "support/fakepfs.h"
 #include "support/testutil.h"
 
 #define DB "import_test.db"
+#define COVERS "import_test.covers"
+#define LISTING_MAX 4096 /* entries of hdd0: the import reads */
 
 #define PES "PP.SLES-50462.01.PRO_EVOLUTION_S"
 #define GTA "PP.SLUS-20946.01.GTA_SAN_ANDREAS"
@@ -54,6 +60,9 @@ void setUp(void)
 {
 	removeDb(DB);
 	resetDisk();
+	CoverArchiveRemove(PES);
+	CoverArchiveRemove(GTA);
+	CoverArchiveRemove(JAK);
 }
 
 void tearDown(void)
@@ -249,8 +258,25 @@ static void test_cancel_keeps_what_was_read(void)
 	TEST_ASSERT_EQUAL_INT(4, dbInt("select count(*) from sce_game"));
 }
 
-/* With more than 1024 entries the listing is cut: a game past the cut is not
-   deleted. */
+/* A game past entry 1024 of the listing is imported. */
+static void test_game_past_1024_entries(void)
+{
+	char name[32];
+	int i;
+
+	addPes();
+	for (i = 0; i < 1100; i++) {
+		sprintf(name, "__fill%04d", i);
+		fakeAddPartition(name, 0x1000);
+	}
+	addGta();
+	importOk();
+	TEST_ASSERT_EQUAL_INT(2, dbInt("select count(*) from sce_game"));
+	TEST_ASSERT_EQUAL_STRING(PES "|0\n" GTA "|0\n", dbRows(SCAN).c_str());
+}
+
+/* With more than LISTING_MAX entries the listing is cut: a game past the cut
+   is not deleted, and a new one past it is not imported. */
 static void test_cut_listing_deletes_nothing(void)
 {
 	char name[32];
@@ -261,11 +287,12 @@ static void test_cut_listing_deletes_nothing(void)
 	importOk();
 	resetDisk();
 	addPes();
-	for (i = 0; i < 1024; i++) {
+	for (i = 0; i < LISTING_MAX; i++) {
 		sprintf(name, "__fill%04d", i);
 		fakeAddPartition(name, 0x1000);
 	}
 	addGta();
+	addJak();
 	importOk();
 	TEST_ASSERT_EQUAL_INT(2, dbInt("select count(*) from sce_game"));
 	TEST_ASSERT_EQUAL_STRING(PES "|0\n" GTA "|0\n", dbRows(SCAN).c_str());
@@ -362,6 +389,96 @@ static void test_titles_are_stored_intact(void)
 	TEST_ASSERT_EQUAL_STRING(want.c_str(), dbRows("select title from sce_game order by title_id").c_str());
 }
 
+/* Whether a cover file of partition made with ctime is stale for the converter. */
+static bool staleWith(const char *partition, const unsigned char *ctime)
+{
+	unsigned char file[16];
+
+	memset(file, 0, sizeof(file));
+	memcpy(file + 8, ctime, 8);
+	return CoverConvertStale(string("pfs:/") + partition + "/res/jkt_001.png", file);
+}
+
+/* Each import gives the converter its games with the ctime of their partition, so that a cover file made for an
+   older partition is stale; a listing that fails leaves the games of the import before. */
+static void test_import_gives_cover_games(void)
+{
+	unsigned char old[8];
+
+	addPes();
+	addGta();
+	fakeSetCtime(*fakeFind(GTA), 2026, 12, 14, 9, 30, 15);
+	importOk();
+	TEST_ASSERT_FALSE(staleWith(GTA, fakeFind(GTA)->ctime));
+	TEST_ASSERT_FALSE(staleWith(PES, fakeFind(PES)->ctime));
+	memcpy(old, fakeFind(GTA)->ctime, 8);
+
+	fakeRemove(PES);
+	addJak();
+	fakeSetCtime(*fakeFind(GTA), 2026, 12, 14, 9, 31, 0);
+	importOk();
+	TEST_ASSERT_TRUE(staleWith(GTA, old));
+	TEST_ASSERT_FALSE(staleWith(GTA, fakeFind(GTA)->ctime));
+	TEST_ASSERT_FALSE(staleWith(JAK, fakeFind(JAK)->ctime));
+	TEST_ASSERT_TRUE(staleWith(JAK, old));
+	TEST_ASSERT_FALSE(staleWith(PES, old)); /* gone: not a game of the import */
+
+	fakeListFails = 1;
+	importOk();
+	fakeListFails = 0;
+	TEST_ASSERT_TRUE(staleWith(GTA, old));
+	CoverConvertStop();
+}
+
+static void addCover(const char *partition)
+{
+	FILE *f = fopen((string(COVERS "/") + partition + ".tm2").c_str(), "wb");
+
+	TEST_ASSERT_NOT_NULL(f);
+	fclose(f);
+}
+
+static int hasCover(const char *partition)
+{
+	struct stat st;
+
+	return stat((string(COVERS "/") + partition + ".tm2").c_str(), &st) == 0;
+}
+
+/* The cover file of a game no longer on the disk goes with its rows, not the one of a game with a second scan
+   row; after a listing cut short, none goes. */
+static void test_removed_game_loses_its_cover(void)
+{
+	char name[32];
+	int i;
+
+	addPes();
+	addGta();
+	addJak();
+	importOk();
+	addCover(PES);
+	addCover(GTA);
+	addCover(JAK);
+	TEST_ASSERT_TRUE(dbExec("insert into sce_game_scan values('" PES "', '', 0, 0, 0, '')"));
+	fakeRemove(GTA);
+	importOk();
+	TEST_ASSERT_FALSE(hasCover(GTA));
+	TEST_ASSERT_TRUE(hasCover(PES));
+	TEST_ASSERT_TRUE(hasCover(JAK));
+
+	resetDisk();
+	addPes();
+	for (i = 0; i < LISTING_MAX; i++) {
+		sprintf(name, "__fill%04d", i);
+		fakeAddPartition(name, 0x1000);
+	}
+	importOk();
+	TEST_ASSERT_TRUE(hasCover(PES));
+	TEST_ASSERT_TRUE(hasCover(JAK));
+	CoverArchiveRemove(PES);
+	CoverArchiveRemove(JAK);
+}
+
 /* crt1 calls main, which is bn's: the link wraps it (ld --wrap main). */
 extern "C" int __wrap_main(int, char **)
 {
@@ -369,6 +486,8 @@ extern "C" int __wrap_main(int, char **)
 
 	startTests();
 	bnGameDbPath = DB;
+	mkdir(COVERS, 0755);
+	bnCoverDir = COVERS;
 	UNITY_BEGIN();
 	RUN_TEST(test_first_import_adds_every_game);
 	RUN_TEST(test_game_without_info_sys_uses_icon_sys);
@@ -381,13 +500,17 @@ extern "C" int __wrap_main(int, char **)
 	RUN_TEST(test_read_error_is_retried);
 	RUN_TEST(test_info_sys_read_error_is_retried);
 	RUN_TEST(test_cancel_keeps_what_was_read);
+	RUN_TEST(test_game_past_1024_entries);
 	RUN_TEST(test_cut_listing_deletes_nothing);
 	RUN_TEST(test_listing_error_leaves_db_alone);
 	RUN_TEST(test_installer_rows_are_replaced_or_deleted);
 	RUN_TEST(test_reused_rowid_is_not_taken_for_the_game);
 	RUN_TEST(test_reused_rowid_of_a_game_row);
 	RUN_TEST(test_titles_are_stored_intact);
+	RUN_TEST(test_import_gives_cover_games);
+	RUN_TEST(test_removed_game_loses_its_cover);
 	r = UNITY_END();
+	rmdir(COVERS);
 	if (r == 0)
 		removeDb(DB); /* kept after a failure: the last test's */
 	return r;
