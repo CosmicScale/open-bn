@@ -1113,6 +1113,17 @@ static void updateGameTable(int listingComplete)
 	sqlite_close(db);
 }
 
+/* Publishes the listing in the dirent cache as the session map of the covers. */
+static void publishCoverMap(void)
+{
+	CoverMap *m = CoverMapNew(g_direntCount);
+	int i;
+
+	for (i = 0; i < g_direntCount; i++)
+		CoverMapAdd(m, g_direntBuf[i].name, g_direntBuf[i].stat.ctime);
+	CoverMapPublish(m);
+}
+
 /* g_scanRunning: a scan thread runs; g_scanAgain: a start arrived meanwhile,
    so the thread scans once more before it ends. Both under g_scanLock. */
 static pthread_mutex_t g_scanLock = PTHREAD_MUTEX_INITIALIZER;
@@ -1122,7 +1133,9 @@ static int g_scanAgain = 0;
 /* Thread entry of bnGameImportStart: the whole scan, run as root. When hdd0:
    cannot be listed game.db is left as it is (an empty list would delete every
    game); when the listing may be partial (the cache is full), nothing is
-   deleted. A stop request ends the scan with state 4, unless a start arrived
+   deleted. A listing neither stopped nor failed becomes the session map of
+   the covers, even one cut at 1024 entries: a partition left out of it keeps
+   its cover file as it is. A stop request ends the scan with state 4, unless a start arrived
    after it: then the scan starts over. */
 static void bnScanDirents(void)
 {
@@ -1131,6 +1144,8 @@ static void bnScanDirents(void)
 		g_direntState = 2;
 		int listed = bnReadDirent();
 		if (g_direntStop == 0) {
+			if (listed >= 0)
+				publishCoverMap();
 			g_direntState = 3;
 			buildAppTables();
 			if (g_direntStop == 0 && listed >= 0)

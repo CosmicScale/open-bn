@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <pthread.h>
 #include <sys/stat.h>
 #include "coverarchive.h"
 #include "theimagedecoder.h"
@@ -103,24 +104,160 @@ int CoverArchiveRemove(const char *partition)
 	return unlink(path);
 }
 
-/* Replaces a URL of the jacket image of a partition ("pfs:/<partition>/res/jkt_001.png") with the path of its
-   archive file; returns whether it did. */
+/* The partition of a URL of its jacket image ("pfs:/<partition>/res/jkt_001.png"): its start in *part and its
+   length, or 0 for any other URL. */
+static int jacketPartition(const char *url, const char **part)
+{
+	const char *slash;
+
+	if (strncmp(url, "pfs:", 4) != 0)
+		return 0;
+	url += 4;
+	while (*url == '/')
+		url++;
+	slash = strchr(url, '/');
+	if (slash == 0 || slash == url || !fits(slash - url) || strcmp(slash, JACKET) != 0)
+		return 0;
+	*part = url;
+	return slash - url;
+}
+
+/* Replaces a URL of the jacket image of a partition with the path of its archive file; returns whether it
+   did. */
 bool CoverArchiveMapUrl(string &url)
 {
-	const char *s = url.c_str();
 	const char *part;
-	const char *slash;
 	char path[256];
+	int len = jacketPartition(url.c_str(), &part);
 
-	if (strncmp(s, "pfs:", 4) != 0)
+	if (len == 0)
 		return false;
-	part = s + 4;
-	while (*part == '/')
-		part++;
-	slash = strchr(part, '/');
-	if (slash == 0 || slash == part || !fits(slash - part) || strcmp(slash, JACKET) != 0)
-		return false;
-	sprintf(path, "%s/%.*s.tm2", bnCoverDir, (int)(slash - part), part);
+	sprintf(path, "%s/%.*s.tm2", bnCoverDir, len, part);
 	url = path;
 	return true;
+}
+
+/* The partition of a URL of its jacket image; returns whether url is one. */
+bool CoverArchivePartition(const string &url, string &partition)
+{
+	const char *part;
+	int len = jacketPartition(url.c_str(), &part);
+
+	if (len == 0)
+		return false;
+	partition.assign(part, len);
+	return true;
+}
+
+/* The session map: the partitions of the last listing of hdd0: by the hash of their name, with their ctime.
+   Readers take the lock only to look one up; a new map replaces the pointer. */
+struct CoverMapEntry {
+	unsigned int hash;
+	unsigned char ctime[8];
+};
+
+struct CoverMap {
+	CoverMapEntry *entries;
+	int count;
+	int max;
+};
+
+static pthread_mutex_t g_mapLock = PTHREAD_MUTEX_INITIALIZER;
+static CoverMap *g_map;
+
+/* FNV-1a of a partition name. */
+static unsigned int nameHash(const char *s)
+{
+	unsigned int h = 2166136261u;
+
+	while (*s != 0)
+		h = (h ^ (unsigned char)*s++) * 16777619u;
+	return h;
+}
+
+static int byHash(const void *a, const void *b)
+{
+	unsigned int x = ((const CoverMapEntry *)a)->hash;
+	unsigned int y = ((const CoverMapEntry *)b)->hash;
+
+	return x < y ? -1 : x > y;
+}
+
+static void freeMap(CoverMap *m)
+{
+	if (m != 0) {
+		free(m->entries);
+		free(m);
+	}
+}
+
+/* A map for up to max partitions, 0 without memory. */
+CoverMap *CoverMapNew(int max)
+{
+	CoverMap *m = (CoverMap *)malloc(sizeof(CoverMap));
+
+	if (m == 0)
+		return 0;
+	m->entries = (CoverMapEntry *)malloc((max > 0 ? max : 1) * sizeof(CoverMapEntry));
+	if (m->entries == 0) {
+		free(m);
+		return 0;
+	}
+	m->count = 0;
+	m->max = max;
+	return m;
+}
+
+/* Adds a partition and the 8 bytes of its ctime, as the listing of hdd0: gives them. */
+void CoverMapAdd(CoverMap *m, const char *partition, const unsigned char *ctime)
+{
+	if (m == 0 || m->count >= m->max)
+		return;
+	m->entries[m->count].hash = nameHash(partition);
+	memcpy(m->entries[m->count].ctime, ctime, 8);
+	m->count++;
+}
+
+/* Makes m the session map, in place of the previous one, which is freed. A map that could not be made (0)
+   leaves no map at all: the previous one may give a partition recreated since its old ctime. */
+void CoverMapPublish(CoverMap *m)
+{
+	CoverMap *old;
+
+	if (m != 0)
+		qsort(m->entries, m->count, sizeof(CoverMapEntry), byHash);
+	pthread_mutex_lock(&g_mapLock);
+	old = g_map;
+	g_map = m;
+	pthread_mutex_unlock(&g_mapLock);
+	freeMap(old);
+}
+
+/* The ctime of partition in the session map, 8 bytes into ctime; returns whether the map has it. Two
+   partitions with the same hash are left out: neither is found. */
+bool CoverMapFind(const char *partition, unsigned char *ctime)
+{
+	unsigned int h = nameHash(partition);
+	bool found = false;
+	int lo, hi, mid;
+
+	pthread_mutex_lock(&g_mapLock);
+	if (g_map != 0) {
+		lo = 0;
+		hi = g_map->count;
+		while (lo < hi) {
+			mid = (lo + hi) / 2;
+			if (g_map->entries[mid].hash < h)
+				lo = mid + 1;
+			else
+				hi = mid;
+		}
+		if (lo < g_map->count && g_map->entries[lo].hash == h
+		    && (lo + 1 == g_map->count || g_map->entries[lo + 1].hash != h)) {
+			memcpy(ctime, g_map->entries[lo].ctime, 8);
+			found = true;
+		}
+	}
+	pthread_mutex_unlock(&g_mapLock);
+	return found;
 }

@@ -9,6 +9,7 @@
 #include "unity.h"
 #include "app/bnapp.h"
 #include "fs/bbmount.h"
+#include "image/coverarchive.h"
 #include "support/fakepfs.h"
 #include "support/testutil.h"
 
@@ -362,6 +363,38 @@ static void test_titles_are_stored_intact(void)
 	TEST_ASSERT_EQUAL_STRING(want.c_str(), dbRows("select title from sce_game order by title_id").c_str());
 }
 
+/* The listing of each import becomes the session map of the covers, with the ctime of every partition; a
+   listing that fails leaves the previous map. */
+static void test_import_publishes_cover_map(void)
+{
+	unsigned char ctime[8];
+
+	addPes();
+	addGta();
+	fakeSetCtime(*fakeFind(GTA), 2026, 12, 14, 9, 30, 15);
+	importOk();
+	TEST_ASSERT_TRUE(CoverMapFind(GTA, ctime));
+	TEST_ASSERT_EQUAL_HEX8_ARRAY(fakeFind(GTA)->ctime, ctime, 8);
+	TEST_ASSERT_TRUE(CoverMapFind(PES, ctime));
+	TEST_ASSERT_EQUAL_HEX8_ARRAY(fakeFind(PES)->ctime, ctime, 8);
+	TEST_ASSERT_TRUE(CoverMapFind("__common", ctime));
+	TEST_ASSERT_FALSE(CoverMapFind(JAK, ctime));
+
+	fakeRemove(PES);
+	addJak();
+	fakeSetCtime(*fakeFind(GTA), 2026, 12, 14, 9, 31, 0);
+	importOk();
+	TEST_ASSERT_FALSE(CoverMapFind(PES, ctime));
+	TEST_ASSERT_TRUE(CoverMapFind(JAK, ctime));
+	TEST_ASSERT_TRUE(CoverMapFind(GTA, ctime));
+	TEST_ASSERT_EQUAL_HEX8_ARRAY(fakeFind(GTA)->ctime, ctime, 8);
+
+	fakeListFails = 1;
+	importOk();
+	fakeListFails = 0;
+	TEST_ASSERT_TRUE(CoverMapFind(JAK, ctime));
+}
+
 /* crt1 calls main, which is bn's: the link wraps it (ld --wrap main). */
 extern "C" int __wrap_main(int, char **)
 {
@@ -387,6 +420,7 @@ extern "C" int __wrap_main(int, char **)
 	RUN_TEST(test_reused_rowid_is_not_taken_for_the_game);
 	RUN_TEST(test_reused_rowid_of_a_game_row);
 	RUN_TEST(test_titles_are_stored_intact);
+	RUN_TEST(test_import_publishes_cover_map);
 	r = UNITY_END();
 	if (r == 0)
 		removeDb(DB); /* kept after a failure: the last test's */

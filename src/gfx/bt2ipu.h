@@ -12,6 +12,7 @@ void bt2IpuTerm();
 int _ipu_store_block(void *dst, int stride);
 int Tim2_GetTexID(const char *path, bool alpha);
 int Tim2_GetTexID(void *data, unsigned int size, bool alpha);
+int Tim2_GetTexID(void *data, unsigned int size, bool alpha, int *bad);
 void Tim2_ReleaseTexID(int texid);
 
 #endif

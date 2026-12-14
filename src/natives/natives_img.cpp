@@ -51,7 +51,8 @@ static const int HANDLE_XOR = 0x89f974c3;
 enum {
 	IMG_FETCH_CACHE_ONLY = 0, /* fetch job: nonzero = cache only */
 	IMG_FETCH_STATUS = 1, /* fetch job: HTTP status */
-	IMG_TIM2_SIZE = 0 /* Tim2 job: size */
+	IMG_TIM2_SIZE = 0, /* Tim2 job: size */
+	IMG_TIM2_FAIL = 1 /* Tim2 job: why the file was not read, a CoverFallback */
 };
 
 
@@ -86,6 +87,7 @@ struct ImgData {
 	/* 0x98 */ int hasPltm;  /* 1 = pltm constructed, to be destroyed */
 	/* 0x9C */ int pltmW;  /* default 64 */
 	/* 0xA0 */ int pltmH;  /* default 64 */
+	/* 0xA4 */ string coverPart;  /* partition whose cover file the decoder replaces: to convert again */
 
 	static int instance_count;
 
@@ -102,7 +104,7 @@ struct ImgData {
 	void ReleasePLTMString();
 
 	~ImgData();
-}; /* size = 0xA4 */
+}; /* size = 0xA8 */
 
 int ImgData::instance_count = 0;
 
@@ -259,6 +261,7 @@ static cell AMX_NATIVE_CALL n_imgDecStart(AMX *amx, cell *params)
 		AmxScript(amx)->SetUserData(TAG_IMG, img);
 		AmxScript(amx)->SetCallback(Script::CALLBACK_ON_DESTROY, TAG_IMG, ImgDelete);
 	}
+	img->coverPart = "";
 	if (params[0] / sizeof(cell) == 6) {
 		img->reqWidth = params[2];
 		img->reqHeight = params[3];
@@ -433,6 +436,7 @@ static cell AMX_NATIVE_CALL n_imgDecStringStart(AMX *amx, cell *params)
 		AmxScript(amx)->SetUserData(TAG_IMG, img);
 		AmxScript(amx)->SetCallback(Script::CALLBACK_ON_DESTROY, TAG_IMG, ImgDelete);
 	}
+	img->coverPart = "";
 	PLTM_CreateStringFromUtf8(params[2], &img->pltm, str.c_str());
 	img->hasPltm = 1;
 	img->pltmW = params[3];
@@ -1116,13 +1120,17 @@ static void Tim2LoadFile(thJob *t)
 			path = rest;
 		}
 	}
+	t->m_int[IMG_TIM2_FAIL] = COVER_MISSING;
 	fd = BBopenCPP(path.c_str(), 0);
 	if (fd < 0)
 		return;
+	t->m_int[IMG_TIM2_FAIL] = COVER_INVALID;
 	size = BBlseekCPP(fd, 0, 2);
 	BBlseekCPP(fd, 0, 0);
 	buf = size > 0 ? memalign(16, size) : 0;
 	if (buf == 0) {
+		if (size > 0)
+			t->m_int[IMG_TIM2_FAIL] = COVER_NO_MEMORY;
 		BBcloseCPP(fd);
 		return;
 	}
@@ -1137,17 +1145,24 @@ static void Tim2LoadFile(thJob *t)
 }
 
 /* Publishes a texture built from the Tim2 file in t (data at +84, size at +68). When a cover archive file is
-   missing or cannot be used, decodes the jacket image of the game instead. */
+   missing or cannot be used, decodes the jacket image of the game instead; when the file itself is at fault,
+   the partition is kept in coverPart, for the decoded jacket to be converted. */
 static int ImgPublishTim2(thJob *t, AMX *amx)
 {
 	void *data = t->m_ptr[0];
 	unsigned int size = t->m_int[IMG_TIM2_SIZE];
 	ImgData *img = AmxImage(amx);
+	int fail = t->m_int[IMG_TIM2_FAIL];
+	int bad = 0;
 	int id = 0;
 
-	/* a cover archive file must be a TIM2: the loader would take a BTM2 too */
-	if (t->m_ptr[0] != 0 && (t->m_str[1].length() == 0 || (size >= 4 && *(int *)data == TIM2_MAGIC))) {
-		id = Tim2_GetTexID(data, size, (AmxScript(amx)->flags >> 1) & 1);
+	if (t->m_ptr[0] != 0) {
+		/* a cover archive file must be a TIM2: the loader would take a BTM2 too */
+		if (t->m_str[1].length() == 0 || (size >= 4 && *(int *)data == TIM2_MAGIC))
+			id = Tim2_GetTexID(data, size, (AmxScript(amx)->flags >> 1) & 1, &bad);
+		else
+			bad = 1;
+		fail = bad ? COVER_INVALID : COVER_NO_MEMORY;
 	}
 	if (id == 0 && t->m_str[1].length() != 0) {
 		string jacket = t->m_str[1];
@@ -1157,6 +1172,8 @@ static int ImgPublishTim2(thJob *t, AMX *amx)
 			img->thread->release();
 			img->thread = 0;
 		}
+		if (fail == COVER_MISSING || fail == COVER_INVALID)
+			CoverArchivePartition(jacket, img->coverPart);
 		ImgStartDecoder(amx, img, jacket);
 		return 1;
 	}
