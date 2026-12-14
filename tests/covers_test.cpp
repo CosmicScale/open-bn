@@ -1,6 +1,7 @@
 /*
  * Tests of the cover archive (src/image/coverarchive.cpp, src/image/tim2cover.c): the TIM2 file the encoder
- * writes, the files written from a PNG and removed, and the URLs mapped to the archive.
+ * writes, the files written from a PNG and removed, the URLs mapped to the archive, the session map, and the
+ * damaged files the TIM2 loader tells apart.
  */
 
 #include <stdio.h>
@@ -11,6 +12,7 @@
 #include "unity.h"
 #include "image/coverarchive.h"
 #include "image/tim2cover.h"
+#include "gfx/bt2ipu.h"
 #include "support/testutil.h"
 
 static char g_dir[256];
@@ -351,6 +353,104 @@ static void test_map_url(void)
 	}
 }
 
+/* The partition of a jacket URL is the one whose archive file the URL maps to. */
+static void test_jacket_partition(void)
+{
+	string part;
+
+	TEST_ASSERT_TRUE(CoverArchivePartition("pfs://PP.SLES-51496.01.BREATH_OF_FIRE/res/jkt_001.png", part));
+	TEST_ASSERT_EQUAL_STRING("PP.SLES-51496.01.BREATH_OF_FIRE", part.c_str());
+	part = "kept";
+	TEST_ASSERT_FALSE(CoverArchivePartition("pfs:/PP.X/res/jkt_cp.png", part));
+	TEST_ASSERT_EQUAL_STRING("kept", part.c_str());
+}
+
+static void addToMap(CoverMap *m, const char *partition, unsigned char second)
+{
+	unsigned char ctime[8] = { 0, 0, 30, 12, 14, 12, 0xea, 0x07 };
+
+	ctime[1] = second;
+	CoverMapAdd(m, partition, ctime);
+}
+
+/* The session map gives the ctime of each partition of the last listing; a new map replaces it whole. */
+static void test_session_map(void)
+{
+	unsigned char ctime[8];
+	CoverMap *m = CoverMapNew(3);
+	char name[16];
+	int i;
+
+	TEST_ASSERT_NOT_NULL(m);
+	addToMap(m, "PP.A", 1);
+	addToMap(m, "PP.B", 2);
+	addToMap(m, "PP.C", 3);
+	addToMap(m, "PP.D", 4); /* past its size: left out */
+	CoverMapPublish(m);
+	TEST_ASSERT_TRUE(CoverMapFind("PP.B", ctime));
+	TEST_ASSERT_EQUAL_HEX8(2, ctime[1]);
+	TEST_ASSERT_EQUAL_HEX8(0x07, ctime[7]);
+	TEST_ASSERT_TRUE(CoverMapFind("PP.A", ctime));
+	TEST_ASSERT_EQUAL_HEX8(1, ctime[1]);
+	TEST_ASSERT_TRUE(CoverMapFind("PP.C", ctime));
+	TEST_ASSERT_EQUAL_HEX8(3, ctime[1]);
+	TEST_ASSERT_FALSE(CoverMapFind("PP.D", ctime));
+
+	m = CoverMapNew(1024);
+	TEST_ASSERT_NOT_NULL(m);
+	for (i = 0; i < 1024; i++) {
+		sprintf(name, "PP.%04d", i);
+		addToMap(m, name, i & 0x3f);
+	}
+	CoverMapPublish(m);
+	TEST_ASSERT_FALSE(CoverMapFind("PP.A", ctime));
+	for (i = 0; i < 1024; i++) {
+		sprintf(name, "PP.%04d", i);
+		TEST_ASSERT_TRUE_MESSAGE(CoverMapFind(name, ctime), name);
+		TEST_ASSERT_EQUAL_HEX8(i & 0x3f, ctime[1]);
+	}
+
+	CoverMapPublish(0); /* no memory for a new map: none at all */
+	TEST_ASSERT_FALSE(CoverMapFind("PP.0000", ctime));
+}
+
+/* Two partitions with the same hash are both left out (the same name twice has the same hash). */
+static void test_session_map_same_hash(void)
+{
+	unsigned char ctime[8];
+	CoverMap *m = CoverMapNew(3);
+
+	addToMap(m, "PP.A", 1);
+	addToMap(m, "PP.TWICE", 2);
+	addToMap(m, "PP.TWICE", 3);
+	CoverMapPublish(m);
+	TEST_ASSERT_TRUE(CoverMapFind("PP.A", ctime));
+	TEST_ASSERT_FALSE(CoverMapFind("PP.TWICE", ctime));
+}
+
+/* A damaged file is told apart from a texture that could not be made: only the first is converted again. */
+static void test_damaged_tim2_is_bad(void)
+{
+	unsigned char rgba[16 * 16 * 4];
+	unsigned char *f;
+	int size;
+	int bad;
+
+	memset(rgba, 0x80, sizeof(rgba));
+	TEST_ASSERT_EQUAL_INT(0, Tim2CoverEncode(rgba, 16, 16, 0, &f, &size));
+	bad = 0;
+	TEST_ASSERT_EQUAL_INT(0, Tim2_GetTexID(f, 40, false, &bad)); /* cut inside the picture header */
+	TEST_ASSERT_EQUAL_INT(1, bad);
+	bad = 0;
+	TEST_ASSERT_EQUAL_INT(0, Tim2_GetTexID(f, size - 1, false, &bad)); /* the palette cut short */
+	TEST_ASSERT_EQUAL_INT(1, bad);
+	bad = 0;
+	f[16 + 0x13] = 0; /* image type 0 */
+	TEST_ASSERT_EQUAL_INT(0, Tim2_GetTexID(f, size, false, &bad));
+	TEST_ASSERT_EQUAL_INT(1, bad);
+	free(f);
+}
+
 /* crt1 calls main, which is bn's: the link wraps it (ld --wrap main). */
 extern "C" int __wrap_main(int, char **)
 {
@@ -367,5 +467,9 @@ extern "C" int __wrap_main(int, char **)
 	RUN_TEST(test_write_and_remove);
 	RUN_TEST(test_write_fails_cleanly);
 	RUN_TEST(test_map_url);
+	RUN_TEST(test_jacket_partition);
+	RUN_TEST(test_session_map);
+	RUN_TEST(test_session_map_same_hash);
+	RUN_TEST(test_damaged_tim2_is_bad);
 	return UNITY_END();
 }
