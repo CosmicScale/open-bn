@@ -12,6 +12,7 @@
 #include "app/bnapp.h"
 #include "fs/bbmount.h"
 #include "image/coverarchive.h"
+#include "image/coverconvert.h"
 #include "support/fakepfs.h"
 #include "support/testutil.h"
 
@@ -55,18 +56,13 @@ static void importOk(void)
 	TEST_ASSERT_EQUAL_INT(0, runImport());
 }
 
-static void removeCover(const char *partition)
-{
-	unlink((string(COVERS "/") + partition + ".tm2").c_str());
-}
-
 void setUp(void)
 {
 	removeDb(DB);
 	resetDisk();
-	removeCover(PES);
-	removeCover(GTA);
-	removeCover(JAK);
+	CoverArchiveRemove(PES);
+	CoverArchiveRemove(GTA);
+	CoverArchiveRemove(JAK);
 }
 
 void tearDown(void)
@@ -393,36 +389,45 @@ static void test_titles_are_stored_intact(void)
 	TEST_ASSERT_EQUAL_STRING(want.c_str(), dbRows("select title from sce_game order by title_id").c_str());
 }
 
-/* The listing of each import becomes the session map of the covers, with the ctime of every partition; a
-   listing that fails leaves the previous map. */
-static void test_import_publishes_cover_map(void)
+/* Whether a cover file of partition made with ctime is stale for the converter. */
+static bool staleWith(const char *partition, const unsigned char *ctime)
 {
-	unsigned char ctime[8];
+	unsigned char file[16];
+
+	memset(file, 0, sizeof(file));
+	memcpy(file + 8, ctime, 8);
+	return CoverConvertStale(string("pfs:/") + partition + "/res/jkt_001.png", file);
+}
+
+/* Each import gives the converter its games with the ctime of their partition, so that a cover file made for an
+   older partition is stale; a listing that fails leaves the games of the import before. */
+static void test_import_gives_cover_games(void)
+{
+	unsigned char old[8];
 
 	addPes();
 	addGta();
 	fakeSetCtime(*fakeFind(GTA), 2026, 12, 14, 9, 30, 15);
 	importOk();
-	TEST_ASSERT_TRUE(CoverMapFind(GTA, ctime));
-	TEST_ASSERT_EQUAL_HEX8_ARRAY(fakeFind(GTA)->ctime, ctime, 8);
-	TEST_ASSERT_TRUE(CoverMapFind(PES, ctime));
-	TEST_ASSERT_EQUAL_HEX8_ARRAY(fakeFind(PES)->ctime, ctime, 8);
-	TEST_ASSERT_TRUE(CoverMapFind("__common", ctime));
-	TEST_ASSERT_FALSE(CoverMapFind(JAK, ctime));
+	TEST_ASSERT_FALSE(staleWith(GTA, fakeFind(GTA)->ctime));
+	TEST_ASSERT_FALSE(staleWith(PES, fakeFind(PES)->ctime));
+	memcpy(old, fakeFind(GTA)->ctime, 8);
 
 	fakeRemove(PES);
 	addJak();
 	fakeSetCtime(*fakeFind(GTA), 2026, 12, 14, 9, 31, 0);
 	importOk();
-	TEST_ASSERT_FALSE(CoverMapFind(PES, ctime));
-	TEST_ASSERT_TRUE(CoverMapFind(JAK, ctime));
-	TEST_ASSERT_TRUE(CoverMapFind(GTA, ctime));
-	TEST_ASSERT_EQUAL_HEX8_ARRAY(fakeFind(GTA)->ctime, ctime, 8);
+	TEST_ASSERT_TRUE(staleWith(GTA, old));
+	TEST_ASSERT_FALSE(staleWith(GTA, fakeFind(GTA)->ctime));
+	TEST_ASSERT_FALSE(staleWith(JAK, fakeFind(JAK)->ctime));
+	TEST_ASSERT_TRUE(staleWith(JAK, old));
+	TEST_ASSERT_FALSE(staleWith(PES, old)); /* gone: not a game of the import */
 
 	fakeListFails = 1;
 	importOk();
 	fakeListFails = 0;
-	TEST_ASSERT_TRUE(CoverMapFind(JAK, ctime));
+	TEST_ASSERT_TRUE(staleWith(GTA, old));
+	CoverConvertStop();
 }
 
 static void addCover(const char *partition)
@@ -470,8 +475,8 @@ static void test_removed_game_loses_its_cover(void)
 	importOk();
 	TEST_ASSERT_TRUE(hasCover(PES));
 	TEST_ASSERT_TRUE(hasCover(JAK));
-	removeCover(PES);
-	removeCover(JAK);
+	CoverArchiveRemove(PES);
+	CoverArchiveRemove(JAK);
 }
 
 /* crt1 calls main, which is bn's: the link wraps it (ld --wrap main). */
@@ -502,7 +507,7 @@ extern "C" int __wrap_main(int, char **)
 	RUN_TEST(test_reused_rowid_is_not_taken_for_the_game);
 	RUN_TEST(test_reused_rowid_of_a_game_row);
 	RUN_TEST(test_titles_are_stored_intact);
-	RUN_TEST(test_import_publishes_cover_map);
+	RUN_TEST(test_import_gives_cover_games);
 	RUN_TEST(test_removed_game_loses_its_cover);
 	r = UNITY_END();
 	rmdir(COVERS);

@@ -89,7 +89,6 @@ public:
 	int RegistDB(sceTRYInstDefRegistDB *def);
 	int WritePatInfoInit(sceTRYInstDefWritePatInfo *def);
 	int WritePatInfo();
-	void WriteCover();
 	int PFSInstall(sceTRYInstDefPFSIntall *def);
 	int All(sceTRYInstDefAll *def);
 	int File(sceTRYInstDefFile *def);

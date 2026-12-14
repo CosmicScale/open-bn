@@ -6,6 +6,8 @@
 #ifndef COVERCONVERT_H
 #define COVERCONVERT_H
 
+#include <string>
+
 /* Milliseconds without a key, a load or a hold before bn counts as idle, and of the wait after a conversion
    that made the console swap. */
 extern int bnCoverIdleDelay;
@@ -22,8 +24,10 @@ struct CoverGame {
 
 void CoverConvertGames(CoverGame *games, int count);
 void CoverConvertQueue(const char *partition);
+bool CoverConvertStale(const string &jacket, const unsigned char *file);
 void CoverConvertFrame(int input, int loading);
 void CoverConvertHold(int on);
+void CoverConvertHoldOnce(int *held, int on);
 void CoverConvertStop(void);
 int CoverConvertBusy(void);
 

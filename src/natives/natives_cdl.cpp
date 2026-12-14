@@ -28,6 +28,7 @@
 
 #include <stdexcept>
 #include "dnas/dnas2cdl.h"
+#include "image/coverconvert.h"
 #include "dnas/scednas2.h"
 #include "lib/scepfsd.h"
 #include "fs/bbfile.h"
@@ -216,10 +217,15 @@ static cell AMX_NATIVE_CALL n_cdlCheckGetError(AMX *amx, cell *params)
 	return g_cdlError;
 }
 
+/* The cover converter is held from cdlInit (or instStart) to cdlExit: it reads through bn's file layer, which
+   they close and open again, and installs make partitions. */
+static int g_cdlCoverHold;
+
 static cell AMX_NATIVE_CALL n_cdlInit(AMX *amx, cell *params)
 {
 	int r;
 
+	CoverConvertHoldOnce(&g_cdlCoverHold, 1);
 	BBFileAccessExitCPP();
 	r = scepfsInit();
 	fprintf(stderr, "ret of scepfsInit() = %d\n", r);
@@ -237,6 +243,7 @@ static cell AMX_NATIVE_CALL n_cdlExit(AMX *amx, cell *params)
 	}
 	scepfsExit();
 	BBFileAccessInitCPP();
+	CoverConvertHoldOnce(&g_cdlCoverHold, 0);
 	return 0;
 }
 
@@ -610,6 +617,7 @@ static cell AMX_NATIVE_CALL n_instStart(AMX *amx, cell *params)
 {
 	int r;
 
+	CoverConvertHoldOnce(&g_cdlCoverHold, 1); /* already held when cdlInit came first; cdlExit releases it */
 	g_instRunning = 1;
 	r = sceTRYInstPreCheck();
 	if (r < 0)

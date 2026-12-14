@@ -29,10 +29,12 @@
    touched: the pages past them cost no memory. */
 #define MAX_PARTS 4096
 
-/* A partition of the listing: the stat and the name of its scepfsDread record (APA ids have at most 32
-   characters), without the rest. */
+/* A partition of the listing: what the import reads of its scepfsDread record (APA ids have at most 32
+   characters). */
 struct PartEntry {
-	iox_stat_t stat;
+	unsigned int attr;
+	unsigned int size;
+	unsigned char ctime[8];
 	char name[33];
 };
 
@@ -561,7 +563,9 @@ int bnReadDirent(void)
 		if (r <= 0)
 			break;
 		e = &g_direntBuf[g_direntCount++];
-		e->stat = ent.stat;
+		e->attr = ent.stat.attr;
+		e->size = ent.stat.size;
+		memcpy(e->ctime, ent.stat.ctime, 8);
 		strncpy(e->name, ent.name, sizeof(e->name) - 1);
 		e->name[sizeof(e->name) - 1] = 0;
 	}
@@ -574,7 +578,7 @@ int bnReadDirent(void)
  * counted in halves. */
 static void makeDirentDesc(PartEntry *rec, struct DirentDesc *out, short index)
 {
-	out->half = rec->stat.size >> 1;
+	out->half = rec->size >> 1;
 	out->tag = 0x8407;
 	out->index = index;
 	out->src = rec;
@@ -654,7 +658,7 @@ static void buildAppTables(void)
 	for (i = 0, rec = g_direntBuf; i < g_scanCount; i++, rec++) {
 		if (g_direntStop)
 			return;
-		if (rec->name[0] != '_' && !(rec->stat.attr & 1) && (rec->name[0] >= 'A' && rec->name[0] <= 'Z')
+		if (rec->name[0] != '_' && !(rec->attr & 1) && (rec->name[0] >= 'A' && rec->name[0] <= 'Z')
 		    && rec->name[1] == 'P') {
 			makeDirentDesc(rec, slot, g_nextId);
 			setNameRec(i, g_nextId, 1, rec->name);
@@ -670,14 +674,14 @@ static void buildAppTables(void)
 	for (i = 0, rec = g_direntBuf; i < g_scanCount; i++, rec++) {
 		if (g_direntStop)
 			return;
-		if (rec->name[0] != '_' && !(rec->stat.attr & 1)) {
+		if (rec->name[0] != '_' && !(rec->attr & 1)) {
 			if (g_appCount >= g_appSlotMax)
 				break;
 			if ((rec->name[0] >= 'A' && rec->name[0] <= 'Z') && rec->name[1] == 'C') {
 				slot = g_appSlotBase;
 				for (j = 0; j < g_appCount; slot++, j++) {
 					if (direntFieldsDiffer(slot->src->name, rec->name) == 0) {
-						slot->half += rec->stat.size >> 1;
+						slot->half += rec->size >> 1;
 						g_linkCount++;
 						setNameRec(i, slot->index, 1, rec->name);
 						break;
@@ -697,7 +701,7 @@ static void buildAppTables(void)
 	for (i = 0, rec = g_direntBuf; i < g_scanCount; i++, rec++) {
 		if (g_direntStop)
 			return;
-		if (rec->name[0] != '_' && (rec->stat.attr & 1)) {
+		if (rec->name[0] != '_' && (rec->attr & 1)) {
 			for (j = 0; j < g_instCount; j++)
 				if (g_nameTab[j].type == 1 && strcmp(g_nameTab[j].name, rec->name) == 0) {
 					id = g_nameTab[j].id;
@@ -708,7 +712,7 @@ static void buildAppTables(void)
 			slot = g_appSlotBase;
 			for (j = 0; j < g_appCount; slot++, j++) {
 				if (slot->index == id) {
-					slot->half += rec->stat.size >> 1;
+					slot->half += rec->size >> 1;
 					g_dataCount++;
 					setNameRec(i, id, 2, rec->name);
 					break;
@@ -867,7 +871,7 @@ static void sqlInt(string &sql, const char *value, int def)
 /* The creation time of application i as yyyymmddhhmmss. */
 static void appCtime(int i, char *buf)
 {
-	unsigned char *t = g_appSlots[i].src->stat.ctime;
+	unsigned char *t = g_appSlots[i].src->ctime;
 
 	sprintf(buf, "%04d%02d%02d%02d%02d%02d", t[7] << 8 | t[6], t[5], t[4], t[3], t[2], t[1]);
 }
@@ -1136,17 +1140,6 @@ static void updateGameTable(int listingComplete)
 		CoverArchiveRemove(gone[j].c_str());
 }
 
-/* Publishes the listing in the dirent cache as the session map of the covers. */
-static void publishCoverMap(void)
-{
-	CoverMap *m = CoverMapNew(g_direntCount);
-	int i;
-
-	for (i = 0; i < g_direntCount; i++)
-		CoverMapAdd(m, g_direntBuf[i].name, g_direntBuf[i].stat.ctime);
-	CoverMapPublish(m);
-}
-
 /* Gives the applications of the listing to the cover converter, with the ctime of their partition. */
 static void publishCoverGames(void)
 {
@@ -1162,7 +1155,7 @@ static void publishCoverGames(void)
 		if (strlen(e->name) >= sizeof(games[n].partition))
 			continue;
 		strcpy(games[n].partition, e->name);
-		memcpy(games[n].ctime, e->stat.ctime, 8);
+		memcpy(games[n].ctime, e->ctime, 8);
 		n++;
 	}
 	CoverConvertGames(games, n);
@@ -1177,10 +1170,9 @@ static int g_scanAgain = 0;
 /* Thread entry of bnGameImportStart: the whole scan, run as root. When hdd0:
    cannot be listed game.db is left as it is (an empty list would delete every
    game); when the listing may be partial (the cache is full), nothing is
-   deleted. A listing neither stopped nor failed becomes the session map of
-   the covers, even one cut at MAX_PARTS entries: a partition left out of it keeps
-   its cover file as it is. The applications of such a listing go to the cover
-   converter. A stop request ends the scan with state 4, unless a start arrived
+   deleted. The applications of a listing neither stopped nor failed, even one
+   cut at MAX_PARTS entries, go to the cover converter: a game left out of it
+   keeps its cover file as it is. A stop request ends the scan with state 4, unless a start arrived
    after it: then the scan starts over. */
 static void bnScanDirents(void)
 {
@@ -1190,14 +1182,12 @@ static void bnScanDirents(void)
 		g_direntState = 2;
 		int listed = bnReadDirent();
 		if (g_direntStop == 0) {
-			if (listed >= 0)
-				publishCoverMap();
 			g_direntState = 3;
 			buildAppTables();
-			if (g_direntStop == 0 && listed >= 0)
+			if (g_direntStop == 0 && listed >= 0) {
 				publishCoverGames();
-			if (g_direntStop == 0 && listed >= 0)
 				updateGameTable(listed < MAX_PARTS && g_appSlotCount < g_appSlotMax);
+			}
 		}
 		pthread_mutex_lock(&g_scanLock);
 		if (!g_scanAgain)

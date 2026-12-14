@@ -12,6 +12,7 @@ extern "C" {
 
 int Tim2CoverEncode(const unsigned char *rgba, int width, int height, const unsigned char *ctime, unsigned char **file,
     int *size);
+int Tim2CoverCheck(const unsigned char *file, unsigned int size);
 
 #ifdef __cplusplus
 }
