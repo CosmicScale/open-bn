@@ -6,6 +6,8 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
+#include <sys/stat.h>
 #include "unity.h"
 #include "app/bnapp.h"
 #include "fs/bbmount.h"
@@ -14,6 +16,7 @@
 #include "support/testutil.h"
 
 #define DB "import_test.db"
+#define COVERS "import_test.covers"
 
 #define PES "PP.SLES-50462.01.PRO_EVOLUTION_S"
 #define GTA "PP.SLUS-20946.01.GTA_SAN_ANDREAS"
@@ -51,10 +54,18 @@ static void importOk(void)
 	TEST_ASSERT_EQUAL_INT(0, runImport());
 }
 
+static void removeCover(const char *partition)
+{
+	unlink((string(COVERS "/") + partition + ".tm2").c_str());
+}
+
 void setUp(void)
 {
 	removeDb(DB);
 	resetDisk();
+	removeCover(PES);
+	removeCover(GTA);
+	removeCover(JAK);
 }
 
 void tearDown(void)
@@ -395,6 +406,55 @@ static void test_import_publishes_cover_map(void)
 	TEST_ASSERT_TRUE(CoverMapFind(JAK, ctime));
 }
 
+static void addCover(const char *partition)
+{
+	FILE *f = fopen((string(COVERS "/") + partition + ".tm2").c_str(), "wb");
+
+	TEST_ASSERT_NOT_NULL(f);
+	fclose(f);
+}
+
+static int hasCover(const char *partition)
+{
+	struct stat st;
+
+	return stat((string(COVERS "/") + partition + ".tm2").c_str(), &st) == 0;
+}
+
+/* The cover file of a game no longer on the disk goes with its rows, not the one of a game with a second scan
+   row; after a listing cut short, none goes. */
+static void test_removed_game_loses_its_cover(void)
+{
+	char name[32];
+	int i;
+
+	addPes();
+	addGta();
+	addJak();
+	importOk();
+	addCover(PES);
+	addCover(GTA);
+	addCover(JAK);
+	TEST_ASSERT_TRUE(dbExec("insert into sce_game_scan values('" PES "', '', 0, 0, 0, '')"));
+	fakeRemove(GTA);
+	importOk();
+	TEST_ASSERT_FALSE(hasCover(GTA));
+	TEST_ASSERT_TRUE(hasCover(PES));
+	TEST_ASSERT_TRUE(hasCover(JAK));
+
+	resetDisk();
+	addPes();
+	for (i = 0; i < 1024; i++) {
+		sprintf(name, "__fill%04d", i);
+		fakeAddPartition(name, 0x1000);
+	}
+	importOk();
+	TEST_ASSERT_TRUE(hasCover(PES));
+	TEST_ASSERT_TRUE(hasCover(JAK));
+	removeCover(PES);
+	removeCover(JAK);
+}
+
 /* crt1 calls main, which is bn's: the link wraps it (ld --wrap main). */
 extern "C" int __wrap_main(int, char **)
 {
@@ -402,6 +462,8 @@ extern "C" int __wrap_main(int, char **)
 
 	startTests();
 	bnGameDbPath = DB;
+	mkdir(COVERS, 0755);
+	bnCoverDir = COVERS;
 	UNITY_BEGIN();
 	RUN_TEST(test_first_import_adds_every_game);
 	RUN_TEST(test_game_without_info_sys_uses_icon_sys);
@@ -421,7 +483,9 @@ extern "C" int __wrap_main(int, char **)
 	RUN_TEST(test_reused_rowid_of_a_game_row);
 	RUN_TEST(test_titles_are_stored_intact);
 	RUN_TEST(test_import_publishes_cover_map);
+	RUN_TEST(test_removed_game_loses_its_cover);
 	r = UNITY_END();
+	rmdir(COVERS);
 	if (r == 0)
 		removeDb(DB); /* kept after a failure: the last test's */
 	return r;

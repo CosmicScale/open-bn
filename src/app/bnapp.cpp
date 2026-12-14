@@ -991,9 +991,9 @@ static int ownsRow(map<int, string> &games, ScanRow &row)
    2. those applications are read from the disk;
    3. in one transaction, opened only if something changed: their rows are
       replaced; after a complete listing, the rows of the applications no
-      longer on the disk are deleted; after a complete scan, the rows that no
-      scan row points to (an installer page inserts one for what it installs)
-      are deleted too.
+      longer on the disk are deleted, and once that is committed their cover
+      files too; after a complete scan, the rows that no scan row points to
+      (an installer page inserts one for what it installs) are deleted too.
    A stop request ends step 2 early: what was read is written. */
 static void updateGameTable(int listingComplete)
 {
@@ -1002,6 +1002,7 @@ static void updateGameTable(int listingComplete)
 	map<int, string> games;
 	vector<GameChange> changes;
 	vector<string> orphans;
+	vector<string> gone;
 	sqlite *db;
 	int scanComplete;
 	int inTr = 0;
@@ -1102,6 +1103,8 @@ static void updateGameTable(int listingComplete)
 		if (ok)
 			ok = dbRun(db,
 			    sqlite_mprintf("delete from sce_game_scan where part = '%q'", rows[j].part.c_str()));
+		if (byPart[rows[j].part] == &rows[j]) /* once, and never for a second row of a partition still there */
+			gone.push_back(rows[j].part);
 	}
 	if (ok && scanComplete && (orphans.size() != 0 || inTr)) {
 		if (!inTr)
@@ -1109,9 +1112,11 @@ static void updateGameTable(int listingComplete)
 		if (ok)
 			ok = dbRun(db, sqlite_mprintf(ORPHANS("delete")));
 	}
-	if (inTr)
-		sqlite_exec(db, ok ? "commit" : "rollback", 0, 0, 0);
+	if (inTr && sqlite_exec(db, ok ? "commit" : "rollback", 0, 0, 0) != SQLITE_OK)
+		ok = 0;
 	sqlite_close(db);
+	for (j = 0; ok && j < gone.size(); j++)
+		CoverArchiveRemove(gone[j].c_str());
 }
 
 /* Publishes the listing in the dirent cache as the session map of the covers. */
