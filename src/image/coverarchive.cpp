@@ -147,9 +147,10 @@ int CoverArchiveCleanTemps(void)
 
 /*
  * Writes the cover of partition from the image file image, fitted in 256 x 256, with ctime (8 bytes) in its
- * header (CoverArchiveStore). Returns 0, or -1 when the image cannot be decoded or the file cannot be written.
+ * header, through CoverArchiveStore with gen. Returns 0, or -1 when the image cannot be decoded or the file
+ * cannot be written.
  */
-int CoverArchiveWrite(const char *partition, const char *image, const unsigned char *ctime)
+int CoverArchiveWrite(const char *partition, const char *image, const unsigned char *ctime, const unsigned int *gen)
 {
 	_ImgDecStatus status;
 	CoverJob job;
@@ -170,7 +171,7 @@ int CoverArchiveWrite(const char *partition, const char *image, const unsigned c
 	}
 	if (job.file == 0)
 		return -1;
-	r = CoverArchiveStore(partition, job.file, job.size, 0);
+	r = CoverArchiveStore(partition, job.file, job.size, gen);
 	free(job.file);
 	return r;
 }

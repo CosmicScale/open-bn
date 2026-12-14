@@ -866,7 +866,7 @@ AMX_NATIVE_INFO smallext_img[] = {
  * Decoder callback: with bit 0 of flags keeps copies of the raw pixels and
  * palette, otherwise creates the texture. Sets decState and stops the decoder
  * thread. Returns 1. A jacket decoded in place of an unusable cover archive
- * file is queued for conversion, from the cache file of the decoder.
+ * file asks the converter for that game first.
  */
 static int ImgPublishDec(AMX *amx, int fmt, void *pixels, void *clut, int w, int h, int ow, int oh)
 {
@@ -875,7 +875,7 @@ static int ImgPublishDec(AMX *amx, int fmt, void *pixels, void *clut, int w, int
 	int mode;
 
 	if (img->coverPart.length() != 0 && img->coverDec != 0 && img->coverDec == img->thread && pixels != 0)
-		CoverConvertQueue(img->coverPart.c_str(), ((thImageDecoder *)img->coverDec)->m_cacheName);
+		CoverConvertQueue(img->coverPart.c_str());
 	img->coverPart = "";
 	img->coverDec = 0;
 
@@ -1163,7 +1163,7 @@ static void Tim2LoadFile(thJob *t)
 
 /* Publishes a texture built from the Tim2 file in t (data at +84, size at +68). When a cover archive file is
    missing, cannot be used or is stale, decodes the jacket image of the game instead; unless memory or texture
-   space ran out, the partition is kept in coverPart, for the decoded jacket to be converted. */
+   space ran out, the partition is kept in coverPart, so that the converter makes its file again first. */
 static int ImgPublishTim2(thJob *t, AMX *amx)
 {
 	void *data = t->m_ptr[0];

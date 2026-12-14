@@ -1,7 +1,7 @@
 /*
  * Tests of the cover archive (src/image/coverarchive.cpp, src/image/tim2cover.c): the TIM2 file the encoder
- * writes, the files written from a PNG and removed, the URLs mapped to the archive, the session map, and the
- * damaged files the TIM2 loader tells apart.
+ * writes, the files written from a PNG and removed, the URLs mapped to the archive, the session map, the
+ * damaged files the TIM2 loader tells apart, and the converter (src/image/coverconvert.cpp).
  */
 
 #include <stdio.h>
@@ -303,7 +303,7 @@ static void test_write_and_remove(void)
 	path(png, "jacket.png");
 	writePng(png, 64, 32, redGreen);
 	gen = CoverArchiveGeneration();
-	TEST_ASSERT_EQUAL_INT(0, CoverArchiveWrite("PP.TEST.01", png, g_writeCtime));
+	TEST_ASSERT_EQUAL_INT(0, CoverArchiveWrite("PP.TEST.01", png, g_writeCtime, 0));
 	TEST_ASSERT_TRUE(gen != CoverArchiveGeneration());
 	path(tm2, "PP.TEST.01.tm2");
 	s = readFile(tm2);
@@ -336,14 +336,14 @@ static void test_write_fails_cleanly(void)
 	FILE *f;
 
 	path(png, "missing.png");
-	TEST_ASSERT_EQUAL_INT(-1, CoverArchiveWrite("PP.MISSING", png, g_writeCtime));
+	TEST_ASSERT_EQUAL_INT(-1, CoverArchiveWrite("PP.MISSING", png, g_writeCtime, 0));
 	TEST_ASSERT_FALSE(exists("PP.MISSING.tm2"));
 	path(png, "broken.png");
 	f = fopen(png, "wb");
 	TEST_ASSERT_NOT_NULL(f);
 	fwrite("\x89PNG\r\n\x1a\nbroken", 14, 1, f);
 	fclose(f);
-	TEST_ASSERT_EQUAL_INT(-1, CoverArchiveWrite("PP.BROKEN", png, g_writeCtime));
+	TEST_ASSERT_EQUAL_INT(-1, CoverArchiveWrite("PP.BROKEN", png, g_writeCtime, 0));
 	TEST_ASSERT_FALSE(exists("PP.BROKEN.tm2"));
 	TEST_ASSERT_EQUAL_INT(0, temps());
 	unlink(png);
@@ -553,26 +553,6 @@ static void test_clean_temps(void)
 
 static const unsigned char g_ctime[8] = { 0, 0x15, 0x2a, 0x09, 0x0e, 0x0c, 0xea, 0x07 };
 
-/* Writes a cache file of the decoder as cachewrite does: "CACHE", width, height, source width and height,
-   mode 0, then w x h RGBA pixels of one color. */
-static void writeCache(const char *name, int w, int h, int mode)
-{
-	char buf[512];
-	int head[5] = { w, h, w, h, mode };
-	unsigned char px[4] = { 200, 100, 50, 0x80 };
-	FILE *f;
-	int i;
-
-	path(buf, name);
-	f = fopen(buf, "wb");
-	TEST_ASSERT_NOT_NULL(f);
-	fwrite("CACHE", 5, 1, f);
-	fwrite(head, sizeof(head), 1, f);
-	for (i = 0; i < w * h; i++)
-		fwrite(px, 4, 1, f);
-	fclose(f);
-}
-
 /* Lets frames pass as bn idle (or busy) until the converter is done, or for at most ms milliseconds. */
 static void frames(int input, int ms)
 {
@@ -590,71 +570,156 @@ static void mapPartition(const char *partition)
 	CoverMapPublish(m);
 }
 
-static void queueCache(const char *partition, const char *name)
+/* Gives the converter the games named in names (a list ended by 0), all with ctime. */
+static void giveGames(const char *const *names, const unsigned char *ctime)
+{
+	CoverGame *games;
+	int n = 0;
+
+	while (names[n] != 0)
+		n++;
+	games = (CoverGame *)malloc(n * sizeof(CoverGame) + 1);
+	TEST_ASSERT_NOT_NULL(games);
+	for (n = 0; names[n] != 0; n++) {
+		strcpy(games[n].partition, names[n]);
+		memcpy(games[n].ctime, ctime, 8);
+		games[n].state = 0xff;
+	}
+	CoverConvertGames(games, n);
+}
+
+static string cover(const char *partition)
+{
+	return readFile((string(g_dir) + "/" + partition + ".tm2").c_str());
+}
+
+static void writeFile(const char *name, const char *text)
 {
 	char buf[512];
+	FILE *f;
 
 	path(buf, name);
-	CoverConvertQueue(partition, buf);
+	f = fopen(buf, "wb");
+	TEST_ASSERT_NOT_NULL(f);
+	fputs(text, f);
+	fclose(f);
 }
 
-/* A jacket decoded from the cache becomes the archive file of its partition, with the ctime of the map, once
-   bn is idle; a cache file of another size or of a partition out of the map is not queued. */
-static void test_convert_from_cache(void)
+static char g_jacket[300];
+
+/* The games without a file get one from their jacket once bn is idle, with the ctime of their partition; a
+   game with a file keeps it, one without a jacket gets none. */
+static void test_convert_games(void)
 {
+	static const char *const names[] = { "PP.B", "PP.KEPT", "PP.A", "PP.NOJKT", 0 };
+	char png[512];
 	string s;
-	const unsigned char *d;
 
 	bnCoverIdleDelay = 300;
 	bnCoverSwapWait = 0; /* bn swaps beside the test */
-	mapPartition("PP.CONV");
-	writeCache("cache.conv", 256, 256, 0);
-	writeCache("cache.small", 128, 128, 0);
-	queueCache("PP.CONV", "cache.small");
-	TEST_ASSERT_FALSE(CoverConvertBusy());
-	queueCache("PP.OUT", "cache.conv");
-	TEST_ASSERT_FALSE(CoverConvertBusy());
-	queueCache("PP.CONV", "cache.conv");
+	path(png, "PP.A.png");
+	writePng(png, 64, 32, redGreen);
+	path(png, "PP.B.png");
+	writePng(png, 32, 32, redGreen);
+	writeFile("PP.KEPT.tm2", "kept");
+	giveGames(names, g_ctime);
 	TEST_ASSERT_TRUE(CoverConvertBusy());
 	frames(1, 600); /* a key held: nothing happens */
-	TEST_ASSERT_FALSE(exists("PP.CONV.tm2"));
-	frames(0, 10000);
+	TEST_ASSERT_FALSE(exists("PP.A.tm2"));
+	frames(0, 20000);
 	TEST_ASSERT_FALSE(CoverConvertBusy());
-	s = readFile((string(g_dir) + "/PP.CONV.tm2").c_str());
+	s = cover("PP.A");
+	TEST_ASSERT_EQUAL_UINT(64 + 256 * 128 + 1024, s.size());
+	TEST_ASSERT_EQUAL_MEMORY(g_ctime, s.data() + 8, 8);
+	s = cover("PP.B");
 	TEST_ASSERT_EQUAL_UINT(64 + 256 * 256 + 1024, s.size());
-	d = (const unsigned char *)s.data();
-	TEST_ASSERT_EQUAL_MEMORY(g_ctime, d + 8, 8);
-	TEST_ASSERT_EQUAL_HEX32(0x803264c8, le32(d + 64 + 256 * 256 + 4 * d[64]));
-	TEST_ASSERT_EQUAL_INT(0, CoverArchiveRemove("PP.CONV"));
-	unlink((string(g_dir) + "/cache.conv").c_str());
-	unlink((string(g_dir) + "/cache.small").c_str());
+	TEST_ASSERT_EQUAL_MEMORY(g_ctime, s.data() + 8, 8);
+	TEST_ASSERT_EQUAL_STRING("kept", cover("PP.KEPT").c_str());
+	TEST_ASSERT_FALSE(exists("PP.NOJKT.tm2"));
+	TEST_ASSERT_EQUAL_INT(0, temps());
+	CoverConvertStop();
+	CoverArchiveRemove("PP.A");
+	CoverArchiveRemove("PP.B");
+	CoverArchiveRemove("PP.KEPT");
+	unlink((string(g_dir) + "/PP.A.png").c_str());
+	unlink((string(g_dir) + "/PP.B.png").c_str());
 }
 
-/* A cache file replaced after it was queued, a game removed meanwhile and a stop write nothing. */
-static void test_convert_skips_stale_jobs(void)
+/* The same games given again are not converted twice in a session, unless a game is asked again or its
+   partition was made again: then even over its file. */
+static void test_convert_once_per_session(void)
 {
+	static const char *const names[] = { "PP.A", "PP.B", 0 };
+	static const unsigned char other[8] = { 0, 1, 2, 3, 4, 5, 0xea, 0x07 };
+	char png[512];
+
 	bnCoverIdleDelay = 300;
-	bnCoverSwapWait = 0; /* bn swaps beside the test */
-	mapPartition("PP.STALE");
-	writeCache("cache.stale", 256, 256, 0);
-	queueCache("PP.STALE", "cache.stale");
-	writeCache("cache.new", 256, 256, 0); /* another file under the same name */
-	TEST_ASSERT_EQUAL_INT(0,
-	    rename((string(g_dir) + "/cache.new").c_str(), (string(g_dir) + "/cache.stale").c_str()));
-	frames(0, 10000);
-	TEST_ASSERT_FALSE(exists("PP.STALE.tm2"));
+	bnCoverSwapWait = 0;
+	path(png, "PP.A.png");
+	writePng(png, 64, 32, redGreen);
+	path(png, "PP.B.png");
+	writePng(png, 32, 32, redGreen);
+	giveGames(names, g_ctime);
+	frames(0, 20000);
+	TEST_ASSERT_TRUE(exists("PP.A.tm2") && exists("PP.B.tm2"));
+	CoverArchiveRemove("PP.A");
+	giveGames(names, g_ctime);
+	frames(0, 20000);
+	TEST_ASSERT_FALSE(exists("PP.A.tm2"));
 
-	queueCache("PP.STALE", "cache.stale");
-	CoverArchiveRemove("PP.STALE");
-	frames(0, 10000);
-	TEST_ASSERT_FALSE(exists("PP.STALE.tm2"));
+	mapPartition("PP.A");
+	CoverConvertQueue("PP.A");
+	TEST_ASSERT_TRUE(CoverConvertBusy());
+	frames(0, 20000);
+	TEST_ASSERT_TRUE(exists("PP.A.tm2"));
 
-	queueCache("PP.STALE", "cache.stale");
-	frames(1, 100);
+	CoverArchiveRemove("PP.B");
+	giveGames(names, other); /* both partitions made again */
+	frames(0, 20000);
+	TEST_ASSERT_EQUAL_MEMORY(other, cover("PP.B").data() + 8, 8);
+	TEST_ASSERT_EQUAL_MEMORY(other, cover("PP.A").data() + 8, 8); /* converted over its file */
+	CoverConvertStop();
+	CoverArchiveRemove("PP.A");
+	CoverArchiveRemove("PP.B");
+	unlink((string(g_dir) + "/PP.A.png").c_str());
+	unlink((string(g_dir) + "/PP.B.png").c_str());
+}
+
+/* A stop during the conversions waits for the one under way, forgets the games and writes nothing more. */
+static void test_convert_stop(void)
+{
+	static const char *const names[] = { "PP.S1", "PP.S2", "PP.S3", "PP.S4", "PP.S5", "PP.S6", 0 };
+	char png[512];
+	int i;
+	int n = 0;
+
+	bnCoverIdleDelay = 300;
+	bnCoverSwapWait = 0;
+	for (i = 0; names[i] != 0; i++) {
+		path(png, (string(names[i]) + ".png").c_str());
+		writePng(png, 64, 64, redGreen);
+	}
+	giveGames(names, g_ctime);
+	for (i = 0; i < 2000 && !exists("PP.S1.tm2"); i++) { /* the first file is written: the thread runs */
+		CoverConvertFrame(0, 0);
+		usleep(10000);
+	}
+	TEST_ASSERT_TRUE(exists("PP.S1.tm2"));
 	CoverConvertStop();
 	TEST_ASSERT_FALSE(CoverConvertBusy());
-	TEST_ASSERT_FALSE(exists("PP.STALE.tm2"));
-	unlink((string(g_dir) + "/cache.stale").c_str());
+	for (i = 0; names[i] != 0; i++)
+		n += exists((string(names[i]) + ".tm2").c_str());
+	for (i = 0; i < 100; i++) { /* idle frames: no thread starts again */
+		CoverConvertFrame(0, 0);
+		usleep(10000);
+	}
+	for (i = 0; names[i] != 0; i++) {
+		n -= exists((string(names[i]) + ".tm2").c_str());
+		CoverArchiveRemove(names[i]);
+		unlink((string(g_dir) + "/" + names[i] + ".png").c_str());
+	}
+	TEST_ASSERT_EQUAL_INT(0, n);                 /* nothing written after the stop */
+	TEST_ASSERT_EQUAL_INT(0, temps());
 }
 
 /* crt1 calls main, which is bn's: the link wraps it (ld --wrap main). */
@@ -665,6 +730,8 @@ extern "C" int __wrap_main(int, char **)
 	strcat(g_dir, "/covers");
 	mkdir(g_dir, 0755);
 	bnCoverDir = g_dir;
+	snprintf(g_jacket, sizeof(g_jacket), "%s/%%s.png", g_dir);
+	bnCoverJacket = g_jacket;
 	UNITY_BEGIN();
 	RUN_TEST(test_encode_header_and_colors);
 	RUN_TEST(test_encode_palette_use);
@@ -680,7 +747,8 @@ extern "C" int __wrap_main(int, char **)
 	RUN_TEST(test_stale_cover);
 	RUN_TEST(test_store_after_removal);
 	RUN_TEST(test_clean_temps);
-	RUN_TEST(test_convert_from_cache);
-	RUN_TEST(test_convert_skips_stale_jobs);
+	RUN_TEST(test_convert_games);
+	RUN_TEST(test_convert_once_per_session);
+	RUN_TEST(test_convert_stop);
 	return UNITY_END();
 }

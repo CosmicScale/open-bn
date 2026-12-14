@@ -1147,6 +1147,27 @@ static void publishCoverMap(void)
 	CoverMapPublish(m);
 }
 
+/* Gives the applications of the listing to the cover converter, with the ctime of their partition. */
+static void publishCoverGames(void)
+{
+	CoverGame *games = (CoverGame *)malloc((g_appSlotCount + 1) * sizeof(CoverGame));
+	int n = 0;
+	int i;
+
+	if (games == 0)
+		return;
+	for (i = 0; i < g_appSlotCount; i++) {
+		PartEntry *e = g_appSlots[i].src;
+
+		if (strlen(e->name) >= sizeof(games[n].partition))
+			continue;
+		strcpy(games[n].partition, e->name);
+		memcpy(games[n].ctime, e->stat.ctime, 8);
+		n++;
+	}
+	CoverConvertGames(games, n);
+}
+
 /* g_scanRunning: a scan thread runs; g_scanAgain: a start arrived meanwhile,
    so the thread scans once more before it ends. Both under g_scanLock. */
 static pthread_mutex_t g_scanLock = PTHREAD_MUTEX_INITIALIZER;
@@ -1158,7 +1179,8 @@ static int g_scanAgain = 0;
    game); when the listing may be partial (the cache is full), nothing is
    deleted. A listing neither stopped nor failed becomes the session map of
    the covers, even one cut at MAX_PARTS entries: a partition left out of it keeps
-   its cover file as it is. A stop request ends the scan with state 4, unless a start arrived
+   its cover file as it is. The applications of such a listing go to the cover
+   converter. A stop request ends the scan with state 4, unless a start arrived
    after it: then the scan starts over. */
 static void bnScanDirents(void)
 {
@@ -1172,6 +1194,8 @@ static void bnScanDirents(void)
 				publishCoverMap();
 			g_direntState = 3;
 			buildAppTables();
+			if (g_direntStop == 0 && listed >= 0)
+				publishCoverGames();
 			if (g_direntStop == 0 && listed >= 0)
 				updateGameTable(listed < MAX_PARTS && g_appSlotCount < g_appSlotMax);
 		}
