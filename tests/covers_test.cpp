@@ -1,7 +1,7 @@
 /*
  * Tests of the cover archive (src/image/coverarchive.cpp, src/image/tim2cover.c): the TIM2 file the encoder
- * writes, the files written from a PNG and removed, the URLs mapped to the archive, the session map, the
- * damaged files the TIM2 loader tells apart, and the converter (src/image/coverconvert.cpp).
+ * writes and the check of its layout, the files written from a PNG and removed, the URLs mapped to the archive,
+ * and the converter (src/image/coverconvert.cpp): stale files, the conversions, holds and stops.
  */
 
 #include <stdio.h>
@@ -13,7 +13,7 @@
 #include "unity.h"
 #include "image/coverarchive.h"
 #include "image/tim2cover.h"
-#include "gfx/bt2ipu.h"
+#include "image/theimagedecoder.h"
 #include "image/coverconvert.h"
 #include "support/testutil.h"
 
@@ -288,9 +288,17 @@ static void test_encode_refuses_size(void)
 
 static const unsigned char g_writeCtime[8] = { 0, 7, 6, 5, 4, 3, 0xea, 0x07 };
 
+/* CoverArchiveWrite of partition from png with g_writeCtime, cancelled from the start when cancel is set. */
+static int write(const char *partition, const char *png, int cancel)
+{
+	_ImgDecStatus status;
+
+	status.cancel = cancel;
+	return CoverArchiveWrite(partition, png, g_writeCtime, &status);
+}
+
 /* A 64 x 32 PNG, red on the left and green on the right, gives a file of 256 x 128 with the same colors and the
-   ctime given, no temporary file left, and makes the files encoded before stale; removing it removes the
-   file. */
+   ctime given and no temporary file left; removing it removes the file. */
 static void test_write_and_remove(void)
 {
 	char png[512];
@@ -298,13 +306,11 @@ static void test_write_and_remove(void)
 	string s;
 	const unsigned char *d;
 	const unsigned char *c;
-	unsigned int w, h, gen;
+	unsigned int w, h;
 
 	path(png, "jacket.png");
 	writePng(png, 64, 32, redGreen);
-	gen = CoverArchiveGeneration();
-	TEST_ASSERT_EQUAL_INT(0, CoverArchiveWrite("PP.TEST.01", png, g_writeCtime, 0));
-	TEST_ASSERT_TRUE(gen != CoverArchiveGeneration());
+	TEST_ASSERT_EQUAL_INT(0, write("PP.TEST.01", png, 0));
 	path(tm2, "PP.TEST.01.tm2");
 	s = readFile(tm2);
 	TEST_ASSERT_TRUE(s.size() > 64);
@@ -329,21 +335,26 @@ static void test_write_and_remove(void)
 	unlink(png);
 }
 
-/* A missing or broken image writes nothing. */
+/* A missing or broken image, or a cancelled decoding, writes nothing. */
 static void test_write_fails_cleanly(void)
 {
 	char png[512];
 	FILE *f;
 
+	path(png, "jacket.png");
+	writePng(png, 64, 32, redGreen);
+	TEST_ASSERT_EQUAL_INT(-1, write("PP.CANCEL", png, 1));
+	TEST_ASSERT_FALSE(exists("PP.CANCEL.tm2"));
+	unlink(png);
 	path(png, "missing.png");
-	TEST_ASSERT_EQUAL_INT(-1, CoverArchiveWrite("PP.MISSING", png, g_writeCtime, 0));
+	TEST_ASSERT_EQUAL_INT(-1, write("PP.MISSING", png, 0));
 	TEST_ASSERT_FALSE(exists("PP.MISSING.tm2"));
 	path(png, "broken.png");
 	f = fopen(png, "wb");
 	TEST_ASSERT_NOT_NULL(f);
 	fwrite("\x89PNG\r\n\x1a\nbroken", 14, 1, f);
 	fclose(f);
-	TEST_ASSERT_EQUAL_INT(-1, CoverArchiveWrite("PP.BROKEN", png, g_writeCtime, 0));
+	TEST_ASSERT_EQUAL_INT(-1, write("PP.BROKEN", png, 0));
 	TEST_ASSERT_FALSE(exists("PP.BROKEN.tm2"));
 	TEST_ASSERT_EQUAL_INT(0, temps());
 	unlink(png);
@@ -391,140 +402,28 @@ static void test_jacket_partition(void)
 	TEST_ASSERT_EQUAL_STRING("kept", part.c_str());
 }
 
-static void addToMap(CoverMap *m, const char *partition, unsigned char second)
+/* The check of the layout takes what the encoder writes, whatever the ctime, and nothing cut, extended or
+   with another header. */
+static void test_cover_check(void)
 {
-	unsigned char ctime[8] = { 0, 0, 30, 12, 14, 12, 0xea, 0x07 };
-
-	ctime[1] = second;
-	CoverMapAdd(m, partition, ctime);
-}
-
-/* The session map gives the ctime of each partition of the last listing; a new map replaces it whole. */
-static void test_session_map(void)
-{
-	unsigned char ctime[8];
-	CoverMap *m = CoverMapNew(3);
-	char name[16];
-	int i;
-
-	TEST_ASSERT_NOT_NULL(m);
-	addToMap(m, "PP.A", 1);
-	addToMap(m, "PP.B", 2);
-	addToMap(m, "PP.C", 3);
-	addToMap(m, "PP.D", 4); /* past its size: left out */
-	CoverMapPublish(m);
-	TEST_ASSERT_TRUE(CoverMapFind("PP.B", ctime));
-	TEST_ASSERT_EQUAL_HEX8(2, ctime[1]);
-	TEST_ASSERT_EQUAL_HEX8(0x07, ctime[7]);
-	TEST_ASSERT_TRUE(CoverMapFind("PP.A", ctime));
-	TEST_ASSERT_EQUAL_HEX8(1, ctime[1]);
-	TEST_ASSERT_TRUE(CoverMapFind("PP.C", ctime));
-	TEST_ASSERT_EQUAL_HEX8(3, ctime[1]);
-	TEST_ASSERT_FALSE(CoverMapFind("PP.D", ctime));
-
-	m = CoverMapNew(1024);
-	TEST_ASSERT_NOT_NULL(m);
-	for (i = 0; i < 1024; i++) {
-		sprintf(name, "PP.%04d", i);
-		addToMap(m, name, i & 0x3f);
-	}
-	CoverMapPublish(m);
-	TEST_ASSERT_FALSE(CoverMapFind("PP.A", ctime));
-	for (i = 0; i < 1024; i++) {
-		sprintf(name, "PP.%04d", i);
-		TEST_ASSERT_TRUE_MESSAGE(CoverMapFind(name, ctime), name);
-		TEST_ASSERT_EQUAL_HEX8(i & 0x3f, ctime[1]);
-	}
-
-	CoverMapPublish(0); /* no memory for a new map: none at all */
-	TEST_ASSERT_FALSE(CoverMapFind("PP.0000", ctime));
-}
-
-/* Two partitions with the same hash are both left out (the same name twice has the same hash). */
-static void test_session_map_same_hash(void)
-{
-	unsigned char ctime[8];
-	CoverMap *m = CoverMapNew(3);
-
-	addToMap(m, "PP.A", 1);
-	addToMap(m, "PP.TWICE", 2);
-	addToMap(m, "PP.TWICE", 3);
-	CoverMapPublish(m);
-	TEST_ASSERT_TRUE(CoverMapFind("PP.A", ctime));
-	TEST_ASSERT_FALSE(CoverMapFind("PP.TWICE", ctime));
-}
-
-/* A damaged file is told apart from a texture that could not be made: only the first is converted again. */
-static void test_damaged_tim2_is_bad(void)
-{
-	unsigned char rgba[16 * 16 * 4];
+	unsigned char rgba[16 * 8 * 4];
 	unsigned char *f;
 	int size;
-	int bad;
 
 	memset(rgba, 0x80, sizeof(rgba));
-	TEST_ASSERT_EQUAL_INT(0, Tim2CoverEncode(rgba, 16, 16, 0, &f, &size));
-	bad = 0;
-	TEST_ASSERT_EQUAL_INT(0, Tim2_GetTexID(f, 40, false, &bad)); /* cut inside the picture header */
-	TEST_ASSERT_EQUAL_INT(1, bad);
-	bad = 0;
-	TEST_ASSERT_EQUAL_INT(0, Tim2_GetTexID(f, size - 1, false, &bad)); /* the palette cut short */
-	TEST_ASSERT_EQUAL_INT(1, bad);
-	bad = 0;
-	f[16 + 0x13] = 0; /* image type 0 */
-	TEST_ASSERT_EQUAL_INT(0, Tim2_GetTexID(f, size, false, &bad));
-	TEST_ASSERT_EQUAL_INT(1, bad);
-	free(f);
-}
-
-/* A file whose ctime is not the one of its partition in the session map is stale; the first byte, which the
-   import does not compare, does not count; a partition out of the map, or no map, keeps its file. */
-static void test_stale_cover(void)
-{
-	static const char jacket[] = "pfs:/PP.SAME/res/jkt_001.png";
-	unsigned char ctime[8] = { 0, 10, 30, 12, 14, 12, 0xea, 0x07 };
-	unsigned char rgba[4 * 4 * 4];
-	unsigned char *f;
-	CoverMap *m = CoverMapNew(1);
-	int size;
-
-	addToMap(m, "PP.SAME", 10);
-	CoverMapPublish(m);
-	memset(rgba, 0x40, sizeof(rgba));
-	TEST_ASSERT_EQUAL_INT(0, Tim2CoverEncode(rgba, 4, 4, ctime, &f, &size));
-	TEST_ASSERT_FALSE(CoverArchiveStale(jacket, f, size));
-	f[8] = 0x55;
-	TEST_ASSERT_FALSE(CoverArchiveStale(jacket, f, size));
-	f[9] = 11;
-	TEST_ASSERT_TRUE(CoverArchiveStale(jacket, f, size));
-	TEST_ASSERT_FALSE(CoverArchiveStale(jacket, f, 15));
-	TEST_ASSERT_FALSE(CoverArchiveStale("pfs:/PP.OTHER/res/jkt_001.png", f, size));
-	TEST_ASSERT_FALSE(CoverArchiveStale("pfs:/PP.SAME/res/other.png", f, size));
-	f[9] = 10;
-	f[15] = 0x08;
-	TEST_ASSERT_TRUE(CoverArchiveStale(jacket, f, size));
-	CoverMapPublish(0);
-	TEST_ASSERT_FALSE(CoverArchiveStale(jacket, f, size));
-	free(f);
-}
-
-/* A file encoded before a game was removed is not stored after: the removal changes the generation. */
-static void test_store_after_removal(void)
-{
-	unsigned char rgba[4 * 4 * 4];
-	unsigned char *f;
-	unsigned int gen;
-	int size;
-
-	memset(rgba, 0x40, sizeof(rgba));
-	TEST_ASSERT_EQUAL_INT(0, Tim2CoverEncode(rgba, 4, 4, 0, &f, &size));
-	gen = CoverArchiveGeneration();
-	TEST_ASSERT_EQUAL_INT(0, CoverArchiveStore("PP.STORE", f, size, &gen));
-	TEST_ASSERT_TRUE(exists("PP.STORE.tm2"));
-	TEST_ASSERT_EQUAL_INT(0, CoverArchiveRemove("PP.STORE"));
-	TEST_ASSERT_EQUAL_INT(-1, CoverArchiveStore("PP.STORE", f, size, &gen));
-	TEST_ASSERT_FALSE(exists("PP.STORE.tm2"));
-	TEST_ASSERT_EQUAL_INT(0, temps());
+	TEST_ASSERT_EQUAL_INT(0, Tim2CoverEncode(rgba, 16, 8, g_writeCtime, &f, &size));
+	TEST_ASSERT_TRUE(Tim2CoverCheck(f, size));
+	TEST_ASSERT_FALSE(Tim2CoverCheck(f, 40));       /* cut inside the picture header */
+	TEST_ASSERT_FALSE(Tim2CoverCheck(f, size - 1)); /* the palette cut short */
+	TEST_ASSERT_FALSE(Tim2CoverCheck(f, size + 1)); /* a byte past the palette */
+	f[16 + 0x13] = 0;                               /* image type 0 */
+	TEST_ASSERT_FALSE(Tim2CoverCheck(f, size));
+	f[16 + 0x13] = 5;
+	f[16 + 0x14] = 0; /* width 0 */
+	TEST_ASSERT_FALSE(Tim2CoverCheck(f, size));
+	f[16 + 0x14] = 16;
+	f[0] = 'B'; /* a BTM2 */
+	TEST_ASSERT_FALSE(Tim2CoverCheck(f, size));
 	free(f);
 }
 
@@ -543,7 +442,7 @@ static void touch(const char *name)
 /* The temporary files a cut write leaves are removed, the archive files are not. */
 static void test_clean_temps(void)
 {
-	touch(".PP.CUT.123.tm2");
+	touch(".PP.CUT.tm2");
 	touch("PP.KEPT.tm2");
 	TEST_ASSERT_EQUAL_INT(0, CoverArchiveCleanTemps());
 	TEST_ASSERT_EQUAL_INT(0, temps());
@@ -560,14 +459,6 @@ static void frames(int input, int ms)
 		CoverConvertFrame(input, 0);
 		usleep(10000);
 	}
-}
-
-static void mapPartition(const char *partition)
-{
-	CoverMap *m = CoverMapNew(1);
-
-	CoverMapAdd(m, partition, g_ctime);
-	CoverMapPublish(m);
 }
 
 /* Gives the converter the games named in names (a list ended by 0), all with ctime. */
@@ -667,7 +558,6 @@ static void test_convert_once_per_session(void)
 	frames(0, 20000);
 	TEST_ASSERT_FALSE(exists("PP.A.tm2"));
 
-	mapPartition("PP.A");
 	CoverConvertQueue("PP.A");
 	TEST_ASSERT_TRUE(CoverConvertBusy());
 	frames(0, 20000);
@@ -685,7 +575,7 @@ static void test_convert_once_per_session(void)
 	unlink((string(g_dir) + "/PP.B.png").c_str());
 }
 
-/* A stop during the conversions waits for the one under way, forgets the games and writes nothing more. */
+/* A stop during the conversions cancels the one under way, forgets the games and writes nothing more. */
 static void test_convert_stop(void)
 {
 	static const char *const names[] = { "PP.S1", "PP.S2", "PP.S3", "PP.S4", "PP.S5", "PP.S6", 0 };
@@ -722,6 +612,107 @@ static void test_convert_stop(void)
 	TEST_ASSERT_EQUAL_INT(0, temps());
 }
 
+static int converted(const char *const *names)
+{
+	int n = 0;
+	int i;
+
+	for (i = 0; names[i] != 0; i++)
+		n += exists((string(names[i]) + ".tm2").c_str());
+	return n;
+}
+
+/* A hold cancels the conversion under way and returns once it has ended; no other starts until the release. */
+static void test_convert_hold(void)
+{
+	static const char *const names[] = { "PP.H1", "PP.H2", "PP.H3", "PP.H4", "PP.H5", "PP.H6", 0 };
+	char png[512];
+	int writing;
+	int i;
+	int n;
+
+	bnCoverIdleDelay = 300;
+	bnCoverSwapWait = 0;
+	for (i = 0; names[i] != 0; i++) {
+		path(png, (string(names[i]) + ".png").c_str());
+		writePng(png, 256, 256, redGreen);
+	}
+	giveGames(names, g_ctime);
+	for (i = 0; i < 2000 && !exists("PP.H1.tm2"); i++) { /* the first file is written: the thread runs */
+		CoverConvertFrame(0, 0);
+		usleep(10000);
+	}
+	TEST_ASSERT_TRUE(exists("PP.H1.tm2"));
+	CoverConvertHold(1);
+	writing = temps(); /* no write under way */
+	n = converted(names);
+	for (i = 0; i < 100; i++) { /* idle frames under the hold */
+		CoverConvertFrame(0, 0);
+		usleep(10000);
+	}
+	n -= converted(names);
+	CoverConvertHold(0);
+	TEST_ASSERT_EQUAL_INT(0, writing);
+	TEST_ASSERT_EQUAL_INT(0, n);
+	frames(0, 60000);
+	TEST_ASSERT_EQUAL_INT(6, converted(names));
+	CoverConvertStop();
+	for (i = 0; names[i] != 0; i++) {
+		CoverArchiveRemove(names[i]);
+		unlink((string(g_dir) + "/" + names[i] + ".png").c_str());
+	}
+}
+
+/* A file whose ctime is not the one the last import gave for its game is stale; the first byte, which the
+   import does not compare, does not count; a game the import did not give, or no games, keeps its file. */
+static void test_stale_cover(void)
+{
+	static const char *const names[] = { "PP.SAME", 0 };
+	static const char jacket[] = "pfs:/PP.SAME/res/jkt_001.png";
+	unsigned char rgba[4 * 4 * 4];
+	unsigned char *f;
+	int size;
+
+	giveGames(names, g_ctime);
+	memset(rgba, 0x40, sizeof(rgba));
+	TEST_ASSERT_EQUAL_INT(0, Tim2CoverEncode(rgba, 4, 4, g_ctime, &f, &size));
+	TEST_ASSERT_FALSE(CoverConvertStale(jacket, f));
+	f[8] = 0x55;
+	TEST_ASSERT_FALSE(CoverConvertStale(jacket, f));
+	f[9]++;
+	TEST_ASSERT_TRUE(CoverConvertStale(jacket, f));
+	TEST_ASSERT_FALSE(CoverConvertStale("pfs:/PP.OTHER/res/jkt_001.png", f));
+	TEST_ASSERT_FALSE(CoverConvertStale("pfs:/PP.SAME/res/other.png", f));
+	f[9]--;
+	f[15]++;
+	TEST_ASSERT_TRUE(CoverConvertStale(jacket, f));
+	CoverConvertStop(); /* no games */
+	TEST_ASSERT_FALSE(CoverConvertStale(jacket, f));
+	free(f);
+}
+
+/* Without the archive folder, the converter makes it with the first file. */
+static void test_convert_no_folder(void)
+{
+	static const char *const names[] = { "PP.NF", 0 };
+	char png[512];
+	char dir[512];
+
+	bnCoverIdleDelay = 300;
+	path(png, "PP.NF.png");
+	writePng(png, 64, 64, redGreen);
+	path(dir, "new");
+	bnCoverDir = dir;
+	giveGames(names, g_ctime);
+	frames(0, 20000);
+	CoverConvertStop();
+	bnCoverDir = g_dir;
+	TEST_ASSERT_TRUE(exists("new/PP.NF.tm2"));
+	unlink((string(g_dir) + "/new/PP.NF.tm2").c_str());
+	rmdir(dir);
+	unlink(png);
+}
+
 /* crt1 calls main, which is bn's: the link wraps it (ld --wrap main). */
 extern "C" int __wrap_main(int, char **)
 {
@@ -741,14 +732,13 @@ extern "C" int __wrap_main(int, char **)
 	RUN_TEST(test_write_fails_cleanly);
 	RUN_TEST(test_map_url);
 	RUN_TEST(test_jacket_partition);
-	RUN_TEST(test_session_map);
-	RUN_TEST(test_session_map_same_hash);
-	RUN_TEST(test_damaged_tim2_is_bad);
-	RUN_TEST(test_stale_cover);
-	RUN_TEST(test_store_after_removal);
+	RUN_TEST(test_cover_check);
 	RUN_TEST(test_clean_temps);
+	RUN_TEST(test_convert_no_folder); /* first: the converter has not looked for temporary files yet */
 	RUN_TEST(test_convert_games);
 	RUN_TEST(test_convert_once_per_session);
 	RUN_TEST(test_convert_stop);
+	RUN_TEST(test_convert_hold);
+	RUN_TEST(test_stale_cover);
 	return UNITY_END();
 }

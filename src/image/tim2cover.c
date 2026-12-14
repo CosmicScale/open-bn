@@ -229,10 +229,9 @@ static void moveBins(unsigned char (*clut)[4], unsigned int (*sum)[4], int n, co
  * Reduces the RGBA pixels of a width x height image, at most 256 x 256, to 8-bit indexes and a palette of 256
  * colors, and stores the cover file in *file (malloc, *size bytes): the layout of the cover archive. The work
  * memory is one mapping of 224 KB, given back to the system before returning: it never lands in the heap of the
- * caller, and only the pages used are touched. Alpha is on
- * the GS scale, 0 to 0x80, as bn's decoder leaves it. ctime, when not 0, is the 8-byte creation time of the
- * partition the cover belongs to, stored as it is in the reserved bytes of the file header. Returns 0, or -1
- * for a bad size or when memory runs out.
+ * caller, and only the pages used are touched. Alpha is on the GS scale, 0 to 0x80, as bn's decoder leaves it.
+ * ctime, when not 0, is the 8-byte creation time of the partition the cover belongs to, stored as it is in the
+ * reserved bytes of the file header. Returns 0, or -1 for a bad size or when memory runs out.
  */
 int Tim2CoverEncode(const unsigned char *rgba, int width, int height, const unsigned char *ctime, unsigned char **file,
     int *size)
@@ -400,4 +399,34 @@ int Tim2CoverEncode(const unsigned char *rgba, int width, int height, const unsi
 	*file = out;
 	*size = fileSize;
 	return 0;
+}
+
+static unsigned int le(const unsigned char *p, int n)
+{
+	unsigned int v = 0;
+
+	while (n-- > 0)
+		v = v << 8 | p[n];
+	return v;
+}
+
+/*
+ * Whether the size bytes at file have the layout Tim2CoverEncode writes: a picture of 1 to 256 x 1 to 256 with
+ * its 256 colors, and nothing else in the file. The pixels, the colors and the ctime are not looked at.
+ */
+int Tim2CoverCheck(const unsigned char *file, unsigned int size)
+{
+	const unsigned char *h = file + 16;
+	unsigned int w, ht, npix;
+
+	if (size < HEADER_SIZE || memcmp(file, "TIM2", 4) != 0 || file[4] != 4 || file[5] != 0 || le(file + 6, 2) != 1)
+		return 0;
+	w = le(h + 20, 2);
+	ht = le(h + 22, 2);
+	if (w < 1 || w > 256 || ht < 1 || ht > 256)
+		return 0;
+	npix = w * ht;
+	return size == HEADER_SIZE + npix + CLUT_SIZE && le(h, 4) == 48 + npix + CLUT_SIZE && le(h + 4, 4) == CLUT_SIZE
+	    && le(h + 8, 4) == npix && le(h + 12, 2) == 48 && le(h + 14, 2) == 256 && h[16] == 0 && h[17] == 1
+	    && h[18] == 0x83 && h[19] == 5;
 }

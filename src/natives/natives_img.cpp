@@ -23,7 +23,6 @@
 
 #include "app/resource.h"
 #include "gfx/bt2ipu.h"
-#include "gfx/tim2.h"
 
 #include "fs/bbfile.h"
 
@@ -37,6 +36,7 @@
 #include "image/thimagedecoder.h"
 #include "image/coverarchive.h"
 #include "image/coverconvert.h"
+#include "image/tim2cover.h"
 #include "gfx/texture.h"
 #include "xml/xml_filedescriptor.h"
 
@@ -53,7 +53,7 @@ enum {
 	IMG_FETCH_CACHE_ONLY = 0, /* fetch job: nonzero = cache only */
 	IMG_FETCH_STATUS = 1, /* fetch job: HTTP status */
 	IMG_TIM2_SIZE = 0, /* Tim2 job: size */
-	IMG_TIM2_FAIL = 1 /* Tim2 job: why the file was not read, a CoverFallback */
+	IMG_TIM2_NO_MEMORY = 1 /* Tim2 job: nonzero = no buffer for the file */
 };
 
 
@@ -88,8 +88,7 @@ struct ImgData {
 	/* 0x98 */ int hasPltm;  /* 1 = pltm constructed, to be destroyed */
 	/* 0x9C */ int pltmW;  /* default 64 */
 	/* 0xA0 */ int pltmH;  /* default 64 */
-	/* 0xA4 */ string coverPart;  /* partition whose cover file coverDec replaces: to convert again */
-	/* 0xA8 */ thPosixThread *coverDec;  /* the decoder of that jacket image */
+	/* 0xA4 */ string coverPart; /* partition whose jacket the decoder in thread reads in place of its cover file */
 
 	static int instance_count;
 
@@ -97,7 +96,7 @@ struct ImgData {
 	        : thread(0), fetchJob(0), reqWidth(0), reqHeight(0), reqMode(-1), priority(100), flags(0), decState(0),
 	          trimState(0), texID(0), texPixelFormat(-1), texWidth(-1), texHeight(-1), texOrgWidth(-1),
 	          texOrgHeight(-1), pixels(0), clut(0), pixelFormat(-1), width(-1), height(-1), orgWidth(-1),
-	          orgHeight(-1), hasPltm(0), pltmW(64), pltmH(64), coverDec(0)
+	          orgHeight(-1), hasPltm(0), pltmW(64), pltmH(64)
 	{
 		++instance_count;
 	}
@@ -106,7 +105,7 @@ struct ImgData {
 	void ReleasePLTMString();
 
 	~ImgData();
-}; /* size = 0xAC */
+}; /* size = 0xA8 */
 
 int ImgData::instance_count = 0;
 
@@ -264,7 +263,6 @@ static cell AMX_NATIVE_CALL n_imgDecStart(AMX *amx, cell *params)
 		AmxScript(amx)->SetCallback(Script::CALLBACK_ON_DESTROY, TAG_IMG, ImgDelete);
 	}
 	img->coverPart = "";
-	img->coverDec = 0;
 	if (params[0] / sizeof(cell) == 6) {
 		img->reqWidth = params[2];
 		img->reqHeight = params[3];
@@ -441,7 +439,6 @@ static cell AMX_NATIVE_CALL n_imgDecStringStart(AMX *amx, cell *params)
 		AmxScript(amx)->SetCallback(Script::CALLBACK_ON_DESTROY, TAG_IMG, ImgDelete);
 	}
 	img->coverPart = "";
-	img->coverDec = 0;
 	PLTM_CreateStringFromUtf8(params[2], &img->pltm, str.c_str());
 	img->hasPltm = 1;
 	img->pltmW = params[3];
@@ -709,26 +706,26 @@ static cell AMX_NATIVE_CALL n_imgGetPixels(AMX *amx, cell *params)
 	if (img->height < y + h)
 		goto err;
 	switch (img->pixelFormat) {
-	case 0:   /* PS2_GS_PSMCT32 */
+	case 0: /* PS2_GS_PSMCT32 */
 		xb = x * 4;
 		pitch = img->width * 4;
 		rowb = w * 4;
 		break;
 
-	case 1:   /* PS2_GS_PSMCT24 */
+	case 1: /* PS2_GS_PSMCT24 */
 		xb = x * 3;
 		pitch = img->width * 3;
 		rowb = w * 3;
 		break;
 
-	case 2:   /* PS2_GS_PSMCT16 */
+	case 2: /* PS2_GS_PSMCT16 */
 		xb = x * 2;
 		pitch = img->width * 2;
 		rowb = w * 2;
 		break;
 
-	case 19:  /* PS2_GS_PSMT8 */
-	case 20:  /* PS2_GS_PSMT4 */
+	case 19: /* PS2_GS_PSMT8 */
+	case 20: /* PS2_GS_PSMT4 */
 		xb = x;
 		pitch = img->width;
 		rowb = w;
@@ -874,10 +871,9 @@ static int ImgPublishDec(AMX *amx, int fmt, void *pixels, void *clut, int w, int
 	int id;
 	int mode;
 
-	if (img->coverPart.length() != 0 && img->coverDec != 0 && img->coverDec == img->thread && pixels != 0)
+	if (img->coverPart.length() != 0 && pixels != 0)
 		CoverConvertQueue(img->coverPart.c_str());
 	img->coverPart = "";
-	img->coverDec = 0;
 
 	if (img->flags & 1) {
 		if (pixels != 0) {
@@ -1116,7 +1112,8 @@ static bool ImgFetchDone(thJob *job, void *user)
 }
 
 /* Reads the whole file of t->m_str[0] ("file:" prefix allowed) into a 16-byte aligned buffer. A cover archive
-   file (t->m_str[1] holds the jacket URL) made for an older partition of the same name is dropped. */
+   file (t->m_str[1] holds the jacket URL) that is not as the cover encoder writes it, or made for an older
+   partition of the same name, is dropped. */
 static void Tim2LoadFile(thJob *t)
 {
 	string path = t->m_str[0];
@@ -1132,17 +1129,15 @@ static void Tim2LoadFile(thJob *t)
 			path = rest;
 		}
 	}
-	t->m_int[IMG_TIM2_FAIL] = COVER_MISSING;
+	t->m_int[IMG_TIM2_NO_MEMORY] = 0;
 	fd = BBopenCPP(path.c_str(), 0);
 	if (fd < 0)
 		return;
-	t->m_int[IMG_TIM2_FAIL] = COVER_INVALID;
 	size = BBlseekCPP(fd, 0, 2);
 	BBlseekCPP(fd, 0, 0);
 	buf = size > 0 ? memalign(16, size) : 0;
 	if (buf == 0) {
-		if (size > 0)
-			t->m_int[IMG_TIM2_FAIL] = COVER_NO_MEMORY;
+		t->m_int[IMG_TIM2_NO_MEMORY] = size > 0;
 		BBcloseCPP(fd);
 		return;
 	}
@@ -1152,9 +1147,10 @@ static void Tim2LoadFile(thJob *t)
 		return;
 	}
 	BBcloseCPP(fd);
-	if (t->m_str[1].length() != 0 && CoverArchiveStale(t->m_str[1], (const unsigned char *)buf, size)) {
+	if (t->m_str[1].length() != 0
+	    && (!Tim2CoverCheck((const unsigned char *)buf, size)
+	        || CoverConvertStale(t->m_str[1], (const unsigned char *)buf))) {
 		free(buf);
-		t->m_int[IMG_TIM2_FAIL] = COVER_STALE;
 		return;
 	}
 	t->m_ptr[0] = buf;
@@ -1169,17 +1165,12 @@ static int ImgPublishTim2(thJob *t, AMX *amx)
 	void *data = t->m_ptr[0];
 	unsigned int size = t->m_int[IMG_TIM2_SIZE];
 	ImgData *img = AmxImage(amx);
-	int fail = t->m_int[IMG_TIM2_FAIL];
-	int bad = 0;
+	int noMemory = t->m_int[IMG_TIM2_NO_MEMORY];
 	int id = 0;
 
 	if (t->m_ptr[0] != 0) {
-		/* a cover archive file must be a TIM2: the loader would take a BTM2 too */
-		if (t->m_str[1].length() == 0 || (size >= 4 && *(int *)data == TIM2_MAGIC))
-			id = Tim2_GetTexID(data, size, (AmxScript(amx)->flags >> 1) & 1, &bad);
-		else
-			bad = 1;
-		fail = bad ? COVER_INVALID : COVER_NO_MEMORY;
+		id = Tim2_GetTexID(data, size, (AmxScript(amx)->flags >> 1) & 1);
+		noMemory = 1; /* a cover file was checked when read: only the texture can fail */
 	}
 	if (id == 0 && t->m_str[1].length() != 0) {
 		string jacket = t->m_str[1];
@@ -1189,8 +1180,7 @@ static int ImgPublishTim2(thJob *t, AMX *amx)
 			img->thread->release();
 			img->thread = 0;
 		}
-		img->coverDec = ImgStartDecoder(amx, img, jacket);
-		if (img->coverDec != 0 && fail != COVER_NO_MEMORY)
+		if (ImgStartDecoder(amx, img, jacket) != 0 && !noMemory)
 			CoverArchivePartition(jacket, img->coverPart);
 		return 1;
 	}
@@ -1315,10 +1305,10 @@ done:
 /* Entry of the download queue. */
 struct DLQueItem {
 	/* 0x00 */ thJob *task;
-	/* 0x04 */ int order;  /* sort key */
+	/* 0x04 */ int order; /* sort key */
 	DLQueItem() {}
 	DLQueItem(thJob *t, int o) : task(t), order(o) {}
-	~DLQueItem() {}  /* redundant as written */
+	~DLQueItem() {} /* redundant as written */
 };
 
 static bool operator<(const DLQueItem &a, const DLQueItem &b)

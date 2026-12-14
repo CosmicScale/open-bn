@@ -23,6 +23,7 @@
 #include "dnas/dnas2sysupmanager.h"
 #include "lib/scepfsd.h"
 #include "fs/bbfile.h"
+#include "image/coverconvert.h"
 
 
 #include "app/bndownload.h"
@@ -792,9 +793,14 @@ static cell AMX_NATIVE_CALL n_sysUpdateChkBnVer(AMX *amx, cell *params)
 	return 0;
 }
 
+/* The cover converter is held from sysUpdateInit to sysUpdateExit: it reads through bn's file layer, which they
+   close and open again. */
+static int g_sysupCoverHold;
+
 static cell AMX_NATIVE_CALL n_sysUpdateInit(AMX *amx, cell *params)
 {
 	BecomeRoot();
+	CoverConvertHoldOnce(&g_sysupCoverHold, 1);
 	BBFileAccessExitCPP();
 	return 0;
 }
@@ -870,6 +876,7 @@ static cell AMX_NATIVE_CALL n_sysUpdateEnd(AMX *amx, cell *params)
 static cell AMX_NATIVE_CALL n_sysUpdateExit(AMX *amx, cell *params)
 {
 	BBFileAccessInitCPP();
+	CoverConvertHoldOnce(&g_sysupCoverHold, 0);
 	RestoreUid();
 	return 0;
 }

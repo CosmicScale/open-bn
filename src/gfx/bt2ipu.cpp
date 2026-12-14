@@ -391,16 +391,8 @@ stop:
    negative id becomes 0 (no texture). */
 
 
-/* Refuses a damaged file: sets *bad when bad is not 0, returns -1. */
-static int Tim2_Reject(int *bad)
-{
-	if (bad != 0)
-		*bad = 1;
-	return -1;
-}
-
-/* Loads one picture and returns its texture id; a damaged header sets *bad (see Tim2_Reject). */
-static int Tim2_LoadPicture(void *data, unsigned int size, TIM2_PIC_HEAD *pic, bool alpha, int btm2, int *bad)
+/* Loads one picture and returns its texture id. */
+static int Tim2_LoadPicture(void *data, unsigned int size, TIM2_PIC_HEAD *pic, bool alpha, int btm2)
 {
 	void *raw = 0;
 	unsigned char *image;
@@ -415,9 +407,9 @@ static int Tim2_LoadPicture(void *data, unsigned int size, TIM2_PIC_HEAD *pic, b
 
 	if (btm2) {
 		if (pic->pictFormat != 1)
-			return Tim2_Reject(bad);
+			return -1;
 		if (pic->imageType == TIM2_IDTEX8)
-			return Tim2_Reject(bad);
+			return -1;
 		raw = malloc(w * h * 4 + 15);
 		if (!raw)
 			return -1;
@@ -434,30 +426,30 @@ static int Tim2_LoadPicture(void *data, unsigned int size, TIM2_PIC_HEAD *pic, b
 		/* a damaged header must not point outside the file nor reach the texture flags (levels - 1 << 24);
 		   the GS takes at most 1024x1024 and 7 levels */
 		if (pic->headerSize < sizeof(TIM2_PIC_HEAD) || pic->headerSize > (unsigned)(end - (unsigned char *)pic))
-			return Tim2_Reject(bad);
+			return -1;
 		if (w < 1 || h < 1 || w > 1024 || h > 1024 || pic->mipMapTextures < 1 || pic->mipMapTextures > 7)
-			return Tim2_Reject(bad);
+			return -1;
 		image = (unsigned char *)pic + pic->headerSize;
 		imgFmt = s_tim2Format[pic->imageType - 1].psm;
 		if (image) {
 			if (end < image + Texture::CalcSizeofImage(imgFmt, w, h, pic->mipMapTextures))
-				return Tim2_Reject(bad);
+				return -1;
 		}
 		if ((unsigned)(pic->imageType - 4) >= 2) {
 			clut = 0;
 			clutFmt = -1;
 		} else {
 			if (pic->imageSize > (unsigned)(end - image))
-				return Tim2_Reject(bad);
+				return -1;
 			if ((pic->clutType & 0x3f) < 1 || (pic->clutType & 0x3f) > 6)
-				return Tim2_Reject(bad);
+				return -1;
 			clut = image + pic->imageSize;
 			csm = (pic->clutType & 0xc0) != 0;
 			clutFmt = s_tim2Format[(pic->clutType & 0x3f) - 1].psm;
 		}
 		if (clut) {
 			if (end < clut + Texture::CalcSizeofClut(imgFmt))
-				return Tim2_Reject(bad);
+				return -1;
 		}
 	}
 
@@ -468,9 +460,8 @@ static int Tim2_LoadPicture(void *data, unsigned int size, TIM2_PIC_HEAD *pic, b
 }
 
 /* Validates the TIM2/BTM2 header already in memory and loads its first
-   picture; returns the texture id, 0 when the texture cannot be made, -1
-   for a damaged header, which also sets *bad (see Tim2_Reject). */
-static int Tim2_RegisterTexID(void *data, unsigned int size, bool alpha, int *bad)
+   picture; returns the texture id, 0 on error. */
+static int Tim2_RegisterTexID(void *data, unsigned int size, bool alpha)
 {
 	TIM2_FILE_HEAD *file = (TIM2_FILE_HEAD *)data;
 	TIM2_PIC_HEAD *pic;
@@ -481,28 +472,28 @@ static int Tim2_RegisterTexID(void *data, unsigned int size, bool alpha, int *ba
 	int texid;
 
 	if (size < sizeof(TIM2_FILE_HEAD))
-		return Tim2_Reject(bad);
+		return 0;
 	if (file->fileId == TIM2_MAGIC) {
 		if (file->formatVersion >= 5)
-			return Tim2_Reject(bad);
+			return 0;
 	} else {
 		if (file->fileId != BTM2_MAGIC)
-			return Tim2_Reject(bad);
+			return 0;
 		btm2 = 1;
 	}
 	if (file->formatId >= 2)
-		return Tim2_Reject(bad);
+		return 0;
 	hdrSize = file->formatId == 1 ? 128 : 16;
 	pic = (TIM2_PIC_HEAD *)((char *)data + hdrSize);
 	if (size < hdrSize + sizeof(TIM2_PIC_HEAD))
-		return Tim2_Reject(bad);
+		return 0;
 	type = pic->imageType;
 	if (type >= 6)
-		return Tim2_Reject(bad);
+		return 0;
 	if (type == 0)
-		return Tim2_Reject(bad);
+		return 0;
 	texid = 0;
-	id = Tim2_LoadPicture(data, size, pic, alpha, btm2, bad);
+	id = Tim2_LoadPicture(data, size, pic, alpha, btm2);
 	if (id >= 1)
 		texid = id;
 	return texid;
@@ -544,7 +535,7 @@ loaded:
 		free(buf);
 		return 0;
 	}
-	id = Tim2_RegisterTexID(buf, size, alpha, 0);
+	id = Tim2_RegisterTexID(buf, size, alpha);
 	free(buf);
 	if (id < 0)
 		id = 0;
@@ -553,14 +544,7 @@ loaded:
 
 int Tim2_GetTexID(void *data, unsigned int size, bool alpha)
 {
-	return Tim2_GetTexID(data, size, alpha, 0);
-}
-
-/* As Tim2_GetTexID, and sets *bad when the file itself is damaged rather than the texture could not be
-   made. */
-int Tim2_GetTexID(void *data, unsigned int size, bool alpha, int *bad)
-{
-	int id = Tim2_RegisterTexID(data, size, alpha, bad);
+	int id = Tim2_RegisterTexID(data, size, alpha);
 
 	if (id < 0)
 		id = 0;
