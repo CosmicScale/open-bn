@@ -24,19 +24,31 @@
 #include "image/coverarchive.h"
 #include "image/coverconvert.h"
 
-/* Name table (1024 entries): type 1 = 'P'/'C' entry, 2 = data. */
+/* Entries of the listing of hdd0: kept, partitions of every kind: the games, the system partitions and the
+   sub-partitions, which the listing gives one by one with the name of their main. Only the entries listed are
+   touched: the pages past them cost no memory. */
+#define MAX_PARTS 4096
+
+/* A partition of the listing: the stat and the name of its scepfsDread record (APA ids have at most 32
+   characters), without the rest. */
+struct PartEntry {
+	iox_stat_t stat;
+	char name[33];
+};
+
+/* Name table (one entry per partition of the listing): type 1 = 'P'/'C' entry, 2 = data. */
 struct NameRec {
 	/* 0x00 */ short type;
 	/* 0x02 */ char name[34];
 	/* 0x24 */ short id;
 };
 
-/* Application table (1024 entries). */
+/* Application table (at most MAX_PARTS entries). */
 struct DirentDesc {
 	/* 0x00 */ int tag;  /* always 0x8407 */
 	/* 0x04 */ unsigned half;
 	/* 0x08 */ int index;
-	/* 0x0C */ iox_dirent_t *src;
+	/* 0x0C */ PartEntry *src;
 };
 
 struct InfoKey {
@@ -45,11 +57,11 @@ struct InfoKey {
 };
 
 static int g_instCount;
-static struct NameRec g_nameTab[1024];
+static struct NameRec g_nameTab[MAX_PARTS];
 static pthread_mutex_t g_appTabLock;  /* unused, but part of the layout */
-static struct DirentDesc g_appSlots[1024];
+static struct DirentDesc g_appSlots[MAX_PARTS];
 /* Directory cache filled by scepfsDread; attr bit 0 = installed application. */
-static iox_dirent_t g_direntBuf[1024];
+static PartEntry g_direntBuf[MAX_PARTS];
 static int g_direntCount;
 static int g_appSlotCount;
 static char g_infoBuf[0x10000];
@@ -64,7 +76,7 @@ static pthread_t g_scanThread;
 static char g_bootId[256];
 
 static struct DirentDesc *g_appSlotBase = g_appSlots;
-static int g_appSlotMax = 1024;
+static int g_appSlotMax = MAX_PARTS;
 /* Nonzero stops the scan; set from another thread. */
 static volatile int g_direntStop = 0;
 
@@ -527,26 +539,31 @@ static int readInfoSys(const char *dir, int type)
 
 /* The dirent cache and the number of valid records in it. */
 
-/* Fills the dirent cache with the entries of "hdd0:" (at most 1024); returns
- * their number, -1 if hdd0: cannot be listed. */
+/* Fills the dirent cache with the entries of "hdd0:" (at most MAX_PARTS);
+ * returns their number, -1 if hdd0: cannot be listed. */
 int bnReadDirent(void)
 {
+	iox_dirent_t ent;
+	PartEntry *e;
 	int fd;
 	int r;
 
 	g_direntCount = 0;
-	memset(g_direntBuf, 0, sizeof(g_direntBuf));
 
 	fd = scepfsDopen("hdd0:");
 	if (fd < 0)
 		return -1;
 
 	r = 0;
-	while (g_direntCount < 1024 && g_direntStop == 0) {
-		r = scepfsDread(fd, &g_direntBuf[g_direntCount]);
+	while (g_direntCount < MAX_PARTS && g_direntStop == 0) {
+		memset(&ent, 0, sizeof(ent));
+		r = scepfsDread(fd, &ent);
 		if (r <= 0)
 			break;
-		g_direntCount++;
+		e = &g_direntBuf[g_direntCount++];
+		e->stat = ent.stat;
+		strncpy(e->name, ent.name, sizeof(e->name) - 1);
+		e->name[sizeof(e->name) - 1] = 0;
 	}
 
 	scepfsDclose(fd);
@@ -555,7 +572,7 @@ int bnReadDirent(void)
 
 /* Fills an application descriptor from a cache record; the size is
  * counted in halves. */
-static void makeDirentDesc(iox_dirent_t *rec, struct DirentDesc *out, short index)
+static void makeDirentDesc(PartEntry *rec, struct DirentDesc *out, short index)
 {
 	out->half = rec->stat.size >> 1;
 	out->tag = 0x8407;
@@ -609,7 +626,7 @@ static int direntFieldsDiffer(const char *a, const char *b)
  *  1. uninstalled "XP..." entries (capital letter + 'P') each start a new
  *     application, ids from 2;
  *  2. uninstalled "XC..." entries join the application with the same fields
- *     1 and 2 of the name, or start a new one with id + 1026;
+ *     1 and 2 of the name, or start a new one with id + MAX_PARTS + 2;
  *  3. installed entries join, by name, the application of their type 1 entry.
  * Each join adds half of the entry size to the descriptor. Stops as soon as
  * g_direntStop is set. */
@@ -620,7 +637,7 @@ static void buildAppTables(void)
 	static int g_linkCount;
 	static int g_dataCount;
 	static short g_nextId;
-	iox_dirent_t *rec;
+	PartEntry *rec;
 	struct DirentDesc *slot;
 	int i;
 	int j;
@@ -628,8 +645,8 @@ static void buildAppTables(void)
 
 	g_scanCount = g_direntCount;
 	g_instCount = g_direntCount;
-	memset(g_nameTab, 0, sizeof(g_nameTab));
-	memset(g_appSlots, 0, sizeof(g_appSlots));
+	memset(g_nameTab, 0, g_direntCount * sizeof(g_nameTab[0]));
+	memset(g_appSlots, 0, g_direntCount * sizeof(g_appSlots[0]));
 
 	slot = g_appSlotBase;
 	g_nextId = 2;
@@ -667,8 +684,8 @@ static void buildAppTables(void)
 					}
 				}
 				if (j == g_appCount) {
-					makeDirentDesc(rec, &g_appSlotBase[j], g_nextId + 1026);
-					setNameRec(i, g_nextId + 1026, 1, rec->name);
+					makeDirentDesc(rec, &g_appSlotBase[j], g_nextId + MAX_PARTS + 2);
+					setNameRec(i, g_nextId + MAX_PARTS + 2, 1, rec->name);
 					g_nextId++;
 					g_appCount++;
 				}
@@ -1140,7 +1157,7 @@ static int g_scanAgain = 0;
    cannot be listed game.db is left as it is (an empty list would delete every
    game); when the listing may be partial (the cache is full), nothing is
    deleted. A listing neither stopped nor failed becomes the session map of
-   the covers, even one cut at 1024 entries: a partition left out of it keeps
+   the covers, even one cut at MAX_PARTS entries: a partition left out of it keeps
    its cover file as it is. A stop request ends the scan with state 4, unless a start arrived
    after it: then the scan starts over. */
 static void bnScanDirents(void)
@@ -1156,7 +1173,7 @@ static void bnScanDirents(void)
 			g_direntState = 3;
 			buildAppTables();
 			if (g_direntStop == 0 && listed >= 0)
-				updateGameTable(listed < 1024 && g_appSlotCount < g_appSlotMax);
+				updateGameTable(listed < MAX_PARTS && g_appSlotCount < g_appSlotMax);
 		}
 		pthread_mutex_lock(&g_scanLock);
 		if (!g_scanAgain)

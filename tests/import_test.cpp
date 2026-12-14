@@ -17,6 +17,7 @@
 
 #define DB "import_test.db"
 #define COVERS "import_test.covers"
+#define LISTING_MAX 4096 /* entries of hdd0: the import reads */
 
 #define PES "PP.SLES-50462.01.PRO_EVOLUTION_S"
 #define GTA "PP.SLUS-20946.01.GTA_SAN_ANDREAS"
@@ -261,8 +262,25 @@ static void test_cancel_keeps_what_was_read(void)
 	TEST_ASSERT_EQUAL_INT(4, dbInt("select count(*) from sce_game"));
 }
 
-/* With more than 1024 entries the listing is cut: a game past the cut is not
-   deleted. */
+/* A game past entry 1024 of the listing is imported. */
+static void test_game_past_1024_entries(void)
+{
+	char name[32];
+	int i;
+
+	addPes();
+	for (i = 0; i < 1100; i++) {
+		sprintf(name, "__fill%04d", i);
+		fakeAddPartition(name, 0x1000);
+	}
+	addGta();
+	importOk();
+	TEST_ASSERT_EQUAL_INT(2, dbInt("select count(*) from sce_game"));
+	TEST_ASSERT_EQUAL_STRING(PES "|0\n" GTA "|0\n", dbRows(SCAN).c_str());
+}
+
+/* With more than LISTING_MAX entries the listing is cut: a game past the cut
+   is not deleted, and a new one past it is not imported. */
 static void test_cut_listing_deletes_nothing(void)
 {
 	char name[32];
@@ -273,11 +291,12 @@ static void test_cut_listing_deletes_nothing(void)
 	importOk();
 	resetDisk();
 	addPes();
-	for (i = 0; i < 1024; i++) {
+	for (i = 0; i < LISTING_MAX; i++) {
 		sprintf(name, "__fill%04d", i);
 		fakeAddPartition(name, 0x1000);
 	}
 	addGta();
+	addJak();
 	importOk();
 	TEST_ASSERT_EQUAL_INT(2, dbInt("select count(*) from sce_game"));
 	TEST_ASSERT_EQUAL_STRING(PES "|0\n" GTA "|0\n", dbRows(SCAN).c_str());
@@ -444,7 +463,7 @@ static void test_removed_game_loses_its_cover(void)
 
 	resetDisk();
 	addPes();
-	for (i = 0; i < 1024; i++) {
+	for (i = 0; i < LISTING_MAX; i++) {
 		sprintf(name, "__fill%04d", i);
 		fakeAddPartition(name, 0x1000);
 	}
@@ -476,6 +495,7 @@ extern "C" int __wrap_main(int, char **)
 	RUN_TEST(test_read_error_is_retried);
 	RUN_TEST(test_info_sys_read_error_is_retried);
 	RUN_TEST(test_cancel_keeps_what_was_read);
+	RUN_TEST(test_game_past_1024_entries);
 	RUN_TEST(test_cut_listing_deletes_nothing);
 	RUN_TEST(test_listing_error_leaves_db_alone);
 	RUN_TEST(test_installer_rows_are_replaced_or_deleted);
