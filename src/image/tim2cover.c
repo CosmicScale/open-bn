@@ -6,6 +6,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include "tim2cover.h"
 
 #define BINS 32768      /* 5 bits per channel */
@@ -14,6 +15,7 @@
 #define OPAQUE 124      /* alpha from this up: opaque */
 #define HEADER_SIZE 64  /* file header and picture header */
 #define CLUT_SIZE 1024  /* 256 colors of 4 bytes */
+#define WORK_SIZE (BINS * (2 + 2 + 2 + 1)) /* histogram, two lists of bins, map */
 
 /* A box of the median cut: bins[start .. start + count) of the present bins, and the pixels in them. */
 struct CutBox {
@@ -75,15 +77,12 @@ static void sortBox(const struct CutBox *box, unsigned short *bins, unsigned sho
 	memcpy(bins + box->start, tmp, box->count * sizeof(unsigned short));
 }
 
-/* Splits the opaque colors of hist into at most max boxes; returns how many. */
-static int cutBoxes(const unsigned short *hist, unsigned short *bins, int nbins, struct CutBox *boxes, int max)
+/* Splits the opaque colors of hist into at most max boxes, with tmp for nbins bins of sorting; returns how many. */
+static int cutBoxes(const unsigned short *hist, unsigned short *bins, int nbins, struct CutBox *boxes, int max,
+    unsigned short *tmp)
 {
-	unsigned short *tmp;
 	int n = 1;
 
-	tmp = (unsigned short *)malloc(nbins * sizeof(unsigned short));
-	if (tmp == 0)
-		return 0;
 	boxes[0].start = 0;
 	boxes[0].count = nbins;
 	boxes[0].pixels = 0;
@@ -132,7 +131,6 @@ static int cutBoxes(const unsigned short *hist, unsigned short *bins, int nbins,
 		measureBox(&boxes[n], bins);
 		n++;
 	}
-	free(tmp);
 	return n;
 }
 
@@ -229,7 +227,9 @@ static void moveBins(unsigned char (*clut)[4], unsigned int (*sum)[4], int n, co
 
 /*
  * Reduces the RGBA pixels of a width x height image, at most 256 x 256, to 8-bit indexes and a palette of 256
- * colors, and stores the cover file in *file (malloc, *size bytes): the layout of the cover archive. Alpha is on
+ * colors, and stores the cover file in *file (malloc, *size bytes): the layout of the cover archive. The work
+ * memory is one mapping of 224 KB, given back to the system before returning: it never lands in the heap of the
+ * caller, and only the pages used are touched. Alpha is on
  * the GS scale, 0 to 0x80, as bn's decoder leaves it. ctime, when not 0, is the 8-byte creation time of the
  * partition the cover belongs to, stored as it is in the reserved bytes of the file header. Returns 0, or -1
  * for a bad size or when memory runs out.
@@ -237,10 +237,12 @@ static void moveBins(unsigned char (*clut)[4], unsigned int (*sum)[4], int n, co
 int Tim2CoverEncode(const unsigned char *rgba, int width, int height, const unsigned char *ctime, unsigned char **file,
     int *size)
 {
-	unsigned short *hist = 0;  /* pixels per bin, at most 0xffff */
-	unsigned short *bins = 0;
-	unsigned char *map = 0;
-	unsigned char *out = 0;
+	unsigned short *hist;  /* pixels per bin, at most 0xffff */
+	unsigned short *bins;
+	unsigned short *tmp;
+	unsigned char *map;
+	unsigned char *out;
+	int fileSize;
 	struct CutBox boxes[256];
 	unsigned int sum[256][4];  /* red, green, blue, pixels */
 	unsigned int level[LEVELS][5];  /* red, green, blue, alpha, pixels */
@@ -256,9 +258,20 @@ int Tim2CoverEncode(const unsigned char *rgba, int width, int height, const unsi
 
 	if (width <= 0 || height <= 0 || width > 256 || height > 256)
 		return -1;
-	hist = (unsigned short *)calloc(BINS, sizeof(unsigned short));
-	if (hist == 0)
-		goto fail;
+	/* the histogram, two lists of at most BINS bins and the map from bins to boxes, in pages that are zero until
+	   written */
+	fileSize = HEADER_SIZE + npix + CLUT_SIZE;
+	out = (unsigned char *)malloc(fileSize);
+	if (out == 0)
+		return -1;
+	hist = (unsigned short *)mmap(0, WORK_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	if (hist == MAP_FAILED) {
+		free(out);
+		return -1;
+	}
+	bins = hist + BINS;
+	tmp = bins + BINS;
+	map = (unsigned char *)(tmp + BINS);
 	memset(level, 0, sizeof(level));
 	memset(clut, 0, sizeof(clut));
 
@@ -303,24 +316,12 @@ int Tim2CoverEncode(const unsigned char *rgba, int width, int height, const unsi
 		if (hist[i] != 0)
 			nbins++;
 	if (nbins != 0) {
-		bins = (unsigned short *)malloc(nbins * sizeof(unsigned short));
-		if (bins == 0)
-			goto fail;
 		for (i = 0, k = 0; i < BINS; i++)
 			if (hist[i] != 0)
 				bins[k++] = (unsigned short)i;
-		nboxes = cutBoxes(hist, bins, nbins, boxes, 256 - first);
-		if (nboxes == 0)
-			goto fail;
+		nboxes = cutBoxes(hist, bins, nbins, boxes, 256 - first, tmp);
 	}
 
-	/* the histogram has done its work: its memory goes to the map and the file */
-	free(hist);
-	hist = 0;
-	map = (unsigned char *)malloc(BINS);
-	out = (unsigned char *)malloc(HEADER_SIZE + npix + CLUT_SIZE);
-	if (map == 0 || out == 0)
-		goto fail;
 	for (k = 0; k < nboxes; k++)
 		for (i = boxes[k].start; i < boxes[k].start + boxes[k].count; i++)
 			map[bins[i]] = (unsigned char)k;
@@ -395,17 +396,8 @@ int Tim2CoverEncode(const unsigned char *rgba, int width, int height, const unsi
 		h[23] = height >> 8;
 	}
 
-	free(hist);
-	free(bins);
-	free(map);
+	munmap(hist, WORK_SIZE);
 	*file = out;
-	*size = HEADER_SIZE + npix + CLUT_SIZE;
+	*size = fileSize;
 	return 0;
-
-fail:
-	free(hist);
-	free(bins);
-	free(map);
-	free(out);
-	return -1;
 }
