@@ -7,7 +7,9 @@
 #include <string.h>
 #include <unistd.h>
 #include <pthread.h>
+#include <dirent.h>
 #include <sys/stat.h>
+#include <sys/vfs.h>
 #include "coverarchive.h"
 #include "theimagedecoder.h"
 #include "thimagedecoder.h"
@@ -15,8 +17,16 @@
 #include "tim2cover.h"
 
 #define JACKET "/res/jkt_001.png"
+#define RESERVE (1024 * 1024) /* space left free on /opt0 by a new file */
 
 const char *bnCoverDir = "/opt0/covers";
+
+/* The lock of the archive, taken only around a rename, an unlink and the removal of temporary files, never
+   while a lock of bn is held: the generation counts the files removed, so that a file encoded before a game was
+   deleted is not renamed after; writers counts the temporary files being written. */
+static pthread_mutex_t g_coverLock = PTHREAD_MUTEX_INITIALIZER;
+static unsigned int g_generation;
+static int g_writers;
 
 /* The TIM2 file of the decoded image, encoded while the decoder still holds its pixels. */
 struct CoverJob {
@@ -51,18 +61,93 @@ static void decoded(theImageDecoder::decoded_result result, int, int count, theI
 		job->file = 0;
 }
 
-/*
- * Writes the cover of partition from the image file image, fitted in 256 x 256, under a temporary name that is
- * then renamed. Returns 0, or -1 when the image cannot be decoded or the file cannot be written.
- */
-int CoverArchiveWrite(const char *partition, const char *image)
+unsigned int CoverArchiveGeneration(void)
+{
+	unsigned int g;
+
+	pthread_mutex_lock(&g_coverLock);
+	g = g_generation;
+	pthread_mutex_unlock(&g_coverLock);
+	return g;
+}
+
+/* Writes file as the archive file of partition: under a temporary name of its writer (".<partition>.<pid>.tm2",
+   each thread has its pid), synced, then renamed, unless gen is given and a file was removed since it was read
+   (the generation changed). Returns 0, or -1 when /opt0 is short of space or the file cannot be written. */
+int CoverArchiveStore(const char *partition, const unsigned char *file, int size, const unsigned int *gen)
 {
 	char path[256];
 	char tmp[256];
-	_ImgDecStatus status;
-	CoverJob job;
+	struct statfs sb;
 	FILE *f;
 	int ok;
+
+	if (!fits(strlen(partition)))
+		return -1;
+	mkdir(bnCoverDir, 0755);
+	if (statfs(bnCoverDir, &sb) != 0 || sb.f_bsize <= 0
+	    || sb.f_bavail < (unsigned long)((size + RESERVE) / sb.f_bsize + 1))
+		return -1;
+	coverPath(path, partition);
+	sprintf(tmp, "%s/.%s.%d.tm2", bnCoverDir, partition, (int)getpid() % 100000);
+	pthread_mutex_lock(&g_coverLock);
+	g_writers++;
+	pthread_mutex_unlock(&g_coverLock);
+	f = fopen(tmp, "wb");
+	ok = f != 0 && fwrite(file, size, 1, f) == 1 && fflush(f) == 0 && fsync(fileno(f)) == 0;
+	if (f != 0 && fclose(f) != 0)
+		ok = 0;
+	pthread_mutex_lock(&g_coverLock);
+	if (ok && gen != 0 && *gen != g_generation)
+		ok = 0;
+	if (!ok || rename(tmp, path) != 0) {
+		unlink(tmp);
+		ok = 0;
+	}
+	g_writers--;
+	pthread_mutex_unlock(&g_coverLock);
+	return ok ? 0 : -1;
+}
+
+/* Removes the temporary files that writes cut short left in the archive (".<partition>.<pid>.tm2"); the lock
+   is taken for each file, which is left when a write is under way. Returns 0, or -1 when a file was left or the
+   archive could not be read. */
+int CoverArchiveCleanTemps(void)
+{
+	char path[256];
+	struct dirent *e;
+	DIR *d;
+	int r = 0;
+	int n;
+
+	d = opendir(bnCoverDir);
+	if (d == 0)
+		return -1;
+	while ((e = readdir(d)) != 0) {
+		n = strlen(e->d_name);
+		if (e->d_name[0] != '.' || n <= 5 || strcmp(e->d_name + n - 4, ".tm2") != 0 || !fits(n))
+			continue;
+		sprintf(path, "%s/%s", bnCoverDir, e->d_name);
+		pthread_mutex_lock(&g_coverLock);
+		if (g_writers == 0)
+			unlink(path);
+		else
+			r = -1;
+		pthread_mutex_unlock(&g_coverLock);
+	}
+	closedir(d);
+	return r;
+}
+
+/*
+ * Writes the cover of partition from the image file image, fitted in 256 x 256 (CoverArchiveStore). Returns 0,
+ * or -1 when the image cannot be decoded or the file cannot be written.
+ */
+int CoverArchiveWrite(const char *partition, const char *image)
+{
+	_ImgDecStatus status;
+	CoverJob job;
+	int r;
 
 	if (!fits(strlen(partition)))
 		return -1;
@@ -78,30 +163,25 @@ int CoverArchiveWrite(const char *partition, const char *image)
 	}
 	if (job.file == 0)
 		return -1;
-
-	mkdir(bnCoverDir, 0755);
-	coverPath(path, partition);
-	sprintf(tmp, "%s/.%s.tm2", bnCoverDir, partition);
-	f = fopen(tmp, "wb");
-	ok = f != 0 && fwrite(job.file, job.size, 1, f) == 1 && fflush(f) == 0 && fsync(fileno(f)) == 0;
-	if (f != 0 && fclose(f) != 0)
-		ok = 0;
+	r = CoverArchiveStore(partition, job.file, job.size, 0);
 	free(job.file);
-	if (!ok || rename(tmp, path) != 0) {
-		unlink(tmp);
-		return -1;
-	}
-	return 0;
+	return r;
 }
 
+/* Removes the archive file of partition, and makes the files encoded before it stale (CoverArchiveStore). */
 int CoverArchiveRemove(const char *partition)
 {
 	char path[256];
+	int r;
 
 	if (!fits(strlen(partition)))
 		return -1;
 	coverPath(path, partition);
-	return unlink(path);
+	pthread_mutex_lock(&g_coverLock);
+	g_generation++;
+	r = unlink(path);
+	pthread_mutex_unlock(&g_coverLock);
+	return r;
 }
 
 /* The partition of a URL of its jacket image ("pfs:/<partition>/res/jkt_001.png"): its start in *part and its

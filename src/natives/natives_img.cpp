@@ -36,6 +36,7 @@
 #include "http/httpfile.h"
 #include "image/thimagedecoder.h"
 #include "image/coverarchive.h"
+#include "image/coverconvert.h"
 #include "gfx/texture.h"
 #include "xml/xml_filedescriptor.h"
 
@@ -87,7 +88,8 @@ struct ImgData {
 	/* 0x98 */ int hasPltm;  /* 1 = pltm constructed, to be destroyed */
 	/* 0x9C */ int pltmW;  /* default 64 */
 	/* 0xA0 */ int pltmH;  /* default 64 */
-	/* 0xA4 */ string coverPart;  /* partition whose cover file the decoder replaces: to convert again */
+	/* 0xA4 */ string coverPart;  /* partition whose cover file coverDec replaces: to convert again */
+	/* 0xA8 */ thPosixThread *coverDec;  /* the decoder of that jacket image */
 
 	static int instance_count;
 
@@ -95,7 +97,7 @@ struct ImgData {
 	        : thread(0), fetchJob(0), reqWidth(0), reqHeight(0), reqMode(-1), priority(100), flags(0), decState(0),
 	          trimState(0), texID(0), texPixelFormat(-1), texWidth(-1), texHeight(-1), texOrgWidth(-1),
 	          texOrgHeight(-1), pixels(0), clut(0), pixelFormat(-1), width(-1), height(-1), orgWidth(-1),
-	          orgHeight(-1), hasPltm(0), pltmW(64), pltmH(64)
+	          orgHeight(-1), hasPltm(0), pltmW(64), pltmH(64), coverDec(0)
 	{
 		++instance_count;
 	}
@@ -104,7 +106,7 @@ struct ImgData {
 	void ReleasePLTMString();
 
 	~ImgData();
-}; /* size = 0xA8 */
+}; /* size = 0xAC */
 
 int ImgData::instance_count = 0;
 
@@ -206,7 +208,7 @@ static bool ImgFetchDone(thJob *job, void *user);
 static void Tim2LoadFile(thJob *t);
 static int ImgPublishTim2(thJob *t, AMX *amx);
 static void Tim2LoadFree(thJob *t);
-static void ImgStartDecoder(AMX *amx, ImgData *img, const string &path);
+static thPosixThread *ImgStartDecoder(AMX *amx, ImgData *img, const string &path);
 static void ImgDecStringJobIdle(thJob *job);
 static bool ImgDecStringJobRun(thJob *job, void *user);
 static void ImgExtension_AddQueue(thJob *task, int order);
@@ -262,6 +264,7 @@ static cell AMX_NATIVE_CALL n_imgDecStart(AMX *amx, cell *params)
 		AmxScript(amx)->SetCallback(Script::CALLBACK_ON_DESTROY, TAG_IMG, ImgDelete);
 	}
 	img->coverPart = "";
+	img->coverDec = 0;
 	if (params[0] / sizeof(cell) == 6) {
 		img->reqWidth = params[2];
 		img->reqHeight = params[3];
@@ -301,14 +304,14 @@ static cell AMX_NATIVE_CALL n_imgDecStart(AMX *amx, cell *params)
 	return 0;
 }
 
-/* Starts a thImageDecoder of path with the request of img as its load thread. */
-static void ImgStartDecoder(AMX *amx, ImgData *img, const string &path)
+/* Starts a thImageDecoder of path with the request of img as its load thread; returns it. */
+static thPosixThread *ImgStartDecoder(AMX *amx, ImgData *img, const string &path)
 {
 	unsigned int opt;
 	thImageDecoder *d = new thImageDecoder(amx, (DecodeFinishCallback)ImgPublishDec);
 
 	if (d == 0)
-		return;
+		return 0;
 	d->setFileName(path);
 	if (img->reqWidth > 0 && img->reqHeight > 0)
 		d->setRequestSize(img->reqWidth, img->reqHeight);
@@ -320,6 +323,7 @@ static void ImgStartDecoder(AMX *amx, ImgData *img, const string &path)
 	img->thread = d;
 	d->addThreadIdleList(0, img->priority);
 	img->decState = 0;
+	return d;
 }
 
 /*
@@ -437,6 +441,7 @@ static cell AMX_NATIVE_CALL n_imgDecStringStart(AMX *amx, cell *params)
 		AmxScript(amx)->SetCallback(Script::CALLBACK_ON_DESTROY, TAG_IMG, ImgDelete);
 	}
 	img->coverPart = "";
+	img->coverDec = 0;
 	PLTM_CreateStringFromUtf8(params[2], &img->pltm, str.c_str());
 	img->hasPltm = 1;
 	img->pltmW = params[3];
@@ -860,13 +865,19 @@ AMX_NATIVE_INFO smallext_img[] = {
 /*
  * Decoder callback: with bit 0 of flags keeps copies of the raw pixels and
  * palette, otherwise creates the texture. Sets decState and stops the decoder
- * thread. Returns 1.
+ * thread. Returns 1. A jacket decoded in place of an unusable cover archive
+ * file is queued for conversion, from the cache file of the decoder.
  */
 static int ImgPublishDec(AMX *amx, int fmt, void *pixels, void *clut, int w, int h, int ow, int oh)
 {
 	ImgData *img = AmxImage(amx);
 	int id;
 	int mode;
+
+	if (img->coverPart.length() != 0 && img->coverDec != 0 && img->coverDec == img->thread && pixels != 0)
+		CoverConvertQueue(img->coverPart.c_str(), ((thImageDecoder *)img->coverDec)->m_cacheName);
+	img->coverPart = "";
+	img->coverDec = 0;
 
 	if (img->flags & 1) {
 		if (pixels != 0) {
@@ -1172,9 +1183,9 @@ static int ImgPublishTim2(thJob *t, AMX *amx)
 			img->thread->release();
 			img->thread = 0;
 		}
-		if (fail == COVER_MISSING || fail == COVER_INVALID)
+		img->coverDec = ImgStartDecoder(amx, img, jacket);
+		if (img->coverDec != 0 && (fail == COVER_MISSING || fail == COVER_INVALID))
 			CoverArchivePartition(jacket, img->coverPart);
-		ImgStartDecoder(amx, img, jacket);
 		return 1;
 	}
 	if (id != 0) {
