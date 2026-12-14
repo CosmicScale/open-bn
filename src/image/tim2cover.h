@@ -10,7 +10,8 @@
 extern "C" {
 #endif
 
-int Tim2CoverEncode(const unsigned char *rgba, int width, int height, unsigned char **file, int *size);
+int Tim2CoverEncode(const unsigned char *rgba, int width, int height, const unsigned char *ctime, unsigned char **file,
+    int *size);
 
 #ifdef __cplusplus
 }
