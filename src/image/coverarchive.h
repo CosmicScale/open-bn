@@ -19,7 +19,10 @@ enum CoverFallback {
 };
 
 int CoverArchiveWrite(const char *partition, const char *image);
+int CoverArchiveStore(const char *partition, const unsigned char *file, int size, const unsigned int *gen);
 int CoverArchiveRemove(const char *partition);
+unsigned int CoverArchiveGeneration(void);
+int CoverArchiveCleanTemps(void);
 bool CoverArchiveMapUrl(string &url);
 bool CoverArchivePartition(const string &url, string &partition);
 

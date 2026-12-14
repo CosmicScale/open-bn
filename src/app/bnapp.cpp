@@ -22,6 +22,7 @@
 #include "thread/thposixthread.h"
 #include "app/bnapp.h"
 #include "image/coverarchive.h"
+#include "image/coverconvert.h"
 
 /* Name table (1024 entries): type 1 = 'P'/'C' entry, 2 = data. */
 struct NameRec {
@@ -1140,6 +1141,7 @@ static int g_scanAgain = 0;
 static void bnScanDirents(void)
 {
 	becomeRoot();
+	CoverConvertHold(1);
 	for (;;) {
 		g_direntState = 2;
 		int listed = bnReadDirent();
@@ -1166,6 +1168,7 @@ static void bnScanDirents(void)
 	g_direntStop = 0;
 	g_scanRunning = 0;
 	pthread_mutex_unlock(&g_scanLock);
+	CoverConvertHold(0);
 }
 
 /* Starts the scan on a detached thread; Stat returns its state, Cancel

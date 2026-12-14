@@ -12,6 +12,7 @@
 #include <string.h>
 #include <sys/time.h>
 #include "trycreatefs.h"
+#include "image/coverconvert.h"
 
 TRYInstManager::TRYInstManager()
 {
@@ -230,7 +231,8 @@ success:
  * The whole installation, run by the install thread: removes and creates the
  * partitions, builds a TRYInstaller and passes it the queued commands one by
  * one, counting them in m_status. The state ends at TRYINST_STATE_DONE (result
- * 2) or TRYINST_STATE_FAILED (result: the error code).
+ * 2) or TRYINST_STATE_FAILED (result: the error code). The cover converter
+ * waits meanwhile.
  */
 int TRYInstManager::StartInstall()
 {
@@ -238,6 +240,7 @@ int TRYInstManager::StartInstall()
 	TRYInstaller *inst = 0;
 	int r;
 
+	CoverConvertHold(1);
 	pthread_mutex_lock(&m_mutex);
 	SetStatus(TRYINST_SET_STATE, TRYINST_STATE_INSTALLING);
 	SetStatus(TRYINST_SET_RESULT, 1);
@@ -280,7 +283,8 @@ fail:
 	SetStatus(TRYINST_SET_STATE, TRYINST_STATE_FAILED);
 	SetStatus(TRYINST_SET_RESULT, r);
 	pthread_mutex_unlock(&m_mutex);
-done:;
+done:
+	CoverConvertHold(0);
 }
 
 int TRYInstManager::GetLicMessage(sceTRYInstLicMessage *out)

@@ -8,11 +8,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <dirent.h>
 #include <sys/stat.h>
 #include "unity.h"
 #include "image/coverarchive.h"
 #include "image/tim2cover.h"
 #include "gfx/bt2ipu.h"
+#include "image/coverconvert.h"
 #include "support/testutil.h"
 
 static char g_dir[256];
@@ -130,6 +132,24 @@ static int exists(const char *name)
 
 	path(buf, name);
 	return stat(buf, &st) == 0;
+}
+
+/* The temporary files in the archive (".<partition>.<pid>.tm2"). */
+static int temps(void)
+{
+	struct dirent *e;
+	DIR *d = opendir(g_dir);
+	int count = 0;
+	int n;
+
+	TEST_ASSERT_NOT_NULL(d);
+	while ((e = readdir(d)) != 0) {
+		n = strlen(e->d_name);
+		if (e->d_name[0] == '.' && n > 5 && strcmp(e->d_name + n - 4, ".tm2") == 0)
+			count++;
+	}
+	closedir(d);
+	return count;
 }
 
 void setUp(void)
@@ -297,7 +317,7 @@ static void test_write_and_remove(void)
 	c = d + 64 + w * h + 4 * d[64 + 64 * w + 245];
 	TEST_ASSERT_TRUE(c[0] <= 0x10 && c[1] >= 0xf0 && c[2] <= 0x10);
 	TEST_ASSERT_EQUAL_HEX8(0x80, c[3]);
-	TEST_ASSERT_FALSE(exists(".PP.TEST.01.tm2"));
+	TEST_ASSERT_EQUAL_INT(0, temps());
 	TEST_ASSERT_EQUAL_INT(0, CoverArchiveRemove("PP.TEST.01"));
 	TEST_ASSERT_FALSE(exists("PP.TEST.01.tm2"));
 	unlink(png);
@@ -319,7 +339,7 @@ static void test_write_fails_cleanly(void)
 	fclose(f);
 	TEST_ASSERT_EQUAL_INT(-1, CoverArchiveWrite("PP.BROKEN", png));
 	TEST_ASSERT_FALSE(exists("PP.BROKEN.tm2"));
-	TEST_ASSERT_FALSE(exists(".PP.BROKEN.tm2"));
+	TEST_ASSERT_EQUAL_INT(0, temps());
 	unlink(png);
 }
 
@@ -451,6 +471,155 @@ static void test_damaged_tim2_is_bad(void)
 	free(f);
 }
 
+/* A file encoded before a game was removed is not stored after: the removal changes the generation. */
+static void test_store_after_removal(void)
+{
+	unsigned char rgba[4 * 4 * 4];
+	unsigned char *f;
+	unsigned int gen;
+	int size;
+
+	memset(rgba, 0x40, sizeof(rgba));
+	TEST_ASSERT_EQUAL_INT(0, Tim2CoverEncode(rgba, 4, 4, 0, &f, &size));
+	gen = CoverArchiveGeneration();
+	TEST_ASSERT_EQUAL_INT(0, CoverArchiveStore("PP.STORE", f, size, &gen));
+	TEST_ASSERT_TRUE(exists("PP.STORE.tm2"));
+	TEST_ASSERT_EQUAL_INT(0, CoverArchiveRemove("PP.STORE"));
+	TEST_ASSERT_EQUAL_INT(-1, CoverArchiveStore("PP.STORE", f, size, &gen));
+	TEST_ASSERT_FALSE(exists("PP.STORE.tm2"));
+	TEST_ASSERT_EQUAL_INT(0, temps());
+	free(f);
+}
+
+static void touch(const char *name)
+{
+	char buf[512];
+	FILE *f;
+
+	path(buf, name);
+	f = fopen(buf, "wb");
+	TEST_ASSERT_NOT_NULL(f);
+	fputs("x", f);
+	fclose(f);
+}
+
+/* The temporary files a cut write leaves are removed, the archive files are not. */
+static void test_clean_temps(void)
+{
+	touch(".PP.CUT.123.tm2");
+	touch("PP.KEPT.tm2");
+	TEST_ASSERT_EQUAL_INT(0, CoverArchiveCleanTemps());
+	TEST_ASSERT_EQUAL_INT(0, temps());
+	TEST_ASSERT_TRUE(exists("PP.KEPT.tm2"));
+	TEST_ASSERT_EQUAL_INT(0, CoverArchiveRemove("PP.KEPT"));
+}
+
+static const unsigned char g_ctime[8] = { 0, 0x15, 0x2a, 0x09, 0x0e, 0x0c, 0xea, 0x07 };
+
+/* Writes a cache file of the decoder as cachewrite does: "CACHE", width, height, source width and height,
+   mode 0, then w x h RGBA pixels of one color. */
+static void writeCache(const char *name, int w, int h, int mode)
+{
+	char buf[512];
+	int head[5] = { w, h, w, h, mode };
+	unsigned char px[4] = { 200, 100, 50, 0x80 };
+	FILE *f;
+	int i;
+
+	path(buf, name);
+	f = fopen(buf, "wb");
+	TEST_ASSERT_NOT_NULL(f);
+	fwrite("CACHE", 5, 1, f);
+	fwrite(head, sizeof(head), 1, f);
+	for (i = 0; i < w * h; i++)
+		fwrite(px, 4, 1, f);
+	fclose(f);
+}
+
+/* Lets frames pass as bn idle (or busy) until the converter is done, or for at most ms milliseconds. */
+static void frames(int input, int ms)
+{
+	for (; ms > 0 && (input || CoverConvertBusy()); ms -= 10) {
+		CoverConvertFrame(input, 0);
+		usleep(10000);
+	}
+}
+
+static void mapPartition(const char *partition)
+{
+	CoverMap *m = CoverMapNew(1);
+
+	CoverMapAdd(m, partition, g_ctime);
+	CoverMapPublish(m);
+}
+
+static void queueCache(const char *partition, const char *name)
+{
+	char buf[512];
+
+	path(buf, name);
+	CoverConvertQueue(partition, buf);
+}
+
+/* A jacket decoded from the cache becomes the archive file of its partition, with the ctime of the map, once
+   bn is idle; a cache file of another size or of a partition out of the map is not queued. */
+static void test_convert_from_cache(void)
+{
+	string s;
+	const unsigned char *d;
+
+	bnCoverIdleDelay = 300;
+	bnCoverSwapWait = 0; /* bn swaps beside the test */
+	mapPartition("PP.CONV");
+	writeCache("cache.conv", 256, 256, 0);
+	writeCache("cache.small", 128, 128, 0);
+	queueCache("PP.CONV", "cache.small");
+	TEST_ASSERT_FALSE(CoverConvertBusy());
+	queueCache("PP.OUT", "cache.conv");
+	TEST_ASSERT_FALSE(CoverConvertBusy());
+	queueCache("PP.CONV", "cache.conv");
+	TEST_ASSERT_TRUE(CoverConvertBusy());
+	frames(1, 600); /* a key held: nothing happens */
+	TEST_ASSERT_FALSE(exists("PP.CONV.tm2"));
+	frames(0, 10000);
+	TEST_ASSERT_FALSE(CoverConvertBusy());
+	s = readFile((string(g_dir) + "/PP.CONV.tm2").c_str());
+	TEST_ASSERT_EQUAL_UINT(64 + 256 * 256 + 1024, s.size());
+	d = (const unsigned char *)s.data();
+	TEST_ASSERT_EQUAL_MEMORY(g_ctime, d + 8, 8);
+	TEST_ASSERT_EQUAL_HEX32(0x803264c8, le32(d + 64 + 256 * 256 + 4 * d[64]));
+	TEST_ASSERT_EQUAL_INT(0, CoverArchiveRemove("PP.CONV"));
+	unlink((string(g_dir) + "/cache.conv").c_str());
+	unlink((string(g_dir) + "/cache.small").c_str());
+}
+
+/* A cache file replaced after it was queued, a game removed meanwhile and a stop write nothing. */
+static void test_convert_skips_stale_jobs(void)
+{
+	bnCoverIdleDelay = 300;
+	bnCoverSwapWait = 0; /* bn swaps beside the test */
+	mapPartition("PP.STALE");
+	writeCache("cache.stale", 256, 256, 0);
+	queueCache("PP.STALE", "cache.stale");
+	writeCache("cache.new", 256, 256, 0); /* another file under the same name */
+	TEST_ASSERT_EQUAL_INT(0,
+	    rename((string(g_dir) + "/cache.new").c_str(), (string(g_dir) + "/cache.stale").c_str()));
+	frames(0, 10000);
+	TEST_ASSERT_FALSE(exists("PP.STALE.tm2"));
+
+	queueCache("PP.STALE", "cache.stale");
+	CoverArchiveRemove("PP.STALE");
+	frames(0, 10000);
+	TEST_ASSERT_FALSE(exists("PP.STALE.tm2"));
+
+	queueCache("PP.STALE", "cache.stale");
+	frames(1, 100);
+	CoverConvertStop();
+	TEST_ASSERT_FALSE(CoverConvertBusy());
+	TEST_ASSERT_FALSE(exists("PP.STALE.tm2"));
+	unlink((string(g_dir) + "/cache.stale").c_str());
+}
+
 /* crt1 calls main, which is bn's: the link wraps it (ld --wrap main). */
 extern "C" int __wrap_main(int, char **)
 {
@@ -471,5 +640,9 @@ extern "C" int __wrap_main(int, char **)
 	RUN_TEST(test_session_map);
 	RUN_TEST(test_session_map_same_hash);
 	RUN_TEST(test_damaged_tim2_is_bad);
+	RUN_TEST(test_store_after_removal);
+	RUN_TEST(test_clean_temps);
+	RUN_TEST(test_convert_from_cache);
+	RUN_TEST(test_convert_skips_stale_jobs);
 	return UNITY_END();
 }
