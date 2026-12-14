@@ -351,7 +351,8 @@ void TRYInstaller::WriteCover()
 		if (f != 0 && fclose(f) != 0)
 			ok = 0;
 		snprintf(part, sizeof(part), "hdd0:%s", m_patName);
-		ok = ok && n == 0 && scepfsGetstat(part, &st) >= 0 && CoverArchiveWrite(m_patName, path, st.ctime) == 0;
+		ok = ok && n == 0 && scepfsGetstat(part, &st) >= 0
+		    && CoverArchiveWrite(m_patName, path, st.ctime, 0) == 0;
 		unlink(path);
 	}
 	if (!ok)
