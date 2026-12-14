@@ -1115,7 +1115,8 @@ static bool ImgFetchDone(thJob *job, void *user)
 	return true;
 }
 
-/* Reads the whole file of t->m_str[0] ("file:" prefix allowed) into a 16-byte aligned buffer. */
+/* Reads the whole file of t->m_str[0] ("file:" prefix allowed) into a 16-byte aligned buffer. A cover archive
+   file (t->m_str[1] holds the jacket URL) made for an older partition of the same name is dropped. */
 static void Tim2LoadFile(thJob *t)
 {
 	string path = t->m_str[0];
@@ -1151,13 +1152,18 @@ static void Tim2LoadFile(thJob *t)
 		return;
 	}
 	BBcloseCPP(fd);
+	if (t->m_str[1].length() != 0 && CoverArchiveStale(t->m_str[1], (const unsigned char *)buf, size)) {
+		free(buf);
+		t->m_int[IMG_TIM2_FAIL] = COVER_STALE;
+		return;
+	}
 	t->m_ptr[0] = buf;
 	t->m_int[IMG_TIM2_SIZE] = size;
 }
 
 /* Publishes a texture built from the Tim2 file in t (data at +84, size at +68). When a cover archive file is
-   missing or cannot be used, decodes the jacket image of the game instead; when the file itself is at fault,
-   the partition is kept in coverPart, for the decoded jacket to be converted. */
+   missing, cannot be used or is stale, decodes the jacket image of the game instead; unless memory or texture
+   space ran out, the partition is kept in coverPart, for the decoded jacket to be converted. */
 static int ImgPublishTim2(thJob *t, AMX *amx)
 {
 	void *data = t->m_ptr[0];
@@ -1184,7 +1190,7 @@ static int ImgPublishTim2(thJob *t, AMX *amx)
 			img->thread = 0;
 		}
 		img->coverDec = ImgStartDecoder(amx, img, jacket);
-		if (img->coverDec != 0 && (fail == COVER_MISSING || fail == COVER_INVALID))
+		if (img->coverDec != 0 && fail != COVER_NO_MEMORY)
 			CoverArchivePartition(jacket, img->coverPart);
 		return 1;
 	}

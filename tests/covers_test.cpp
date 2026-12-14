@@ -471,6 +471,37 @@ static void test_damaged_tim2_is_bad(void)
 	free(f);
 }
 
+/* A file whose ctime is not the one of its partition in the session map is stale; the first byte, which the
+   import does not compare, does not count; a partition out of the map, or no map, keeps its file. */
+static void test_stale_cover(void)
+{
+	static const char jacket[] = "pfs:/PP.SAME/res/jkt_001.png";
+	unsigned char ctime[8] = { 0, 10, 30, 12, 14, 12, 0xea, 0x07 };
+	unsigned char rgba[4 * 4 * 4];
+	unsigned char *f;
+	CoverMap *m = CoverMapNew(1);
+	int size;
+
+	addToMap(m, "PP.SAME", 10);
+	CoverMapPublish(m);
+	memset(rgba, 0x40, sizeof(rgba));
+	TEST_ASSERT_EQUAL_INT(0, Tim2CoverEncode(rgba, 4, 4, ctime, &f, &size));
+	TEST_ASSERT_FALSE(CoverArchiveStale(jacket, f, size));
+	f[8] = 0x55;
+	TEST_ASSERT_FALSE(CoverArchiveStale(jacket, f, size));
+	f[9] = 11;
+	TEST_ASSERT_TRUE(CoverArchiveStale(jacket, f, size));
+	TEST_ASSERT_FALSE(CoverArchiveStale(jacket, f, 15));
+	TEST_ASSERT_FALSE(CoverArchiveStale("pfs:/PP.OTHER/res/jkt_001.png", f, size));
+	TEST_ASSERT_FALSE(CoverArchiveStale("pfs:/PP.SAME/res/other.png", f, size));
+	f[9] = 10;
+	f[15] = 0x08;
+	TEST_ASSERT_TRUE(CoverArchiveStale(jacket, f, size));
+	CoverMapPublish(0);
+	TEST_ASSERT_FALSE(CoverArchiveStale(jacket, f, size));
+	free(f);
+}
+
 /* A file encoded before a game was removed is not stored after: the removal changes the generation. */
 static void test_store_after_removal(void)
 {
@@ -640,6 +671,7 @@ extern "C" int __wrap_main(int, char **)
 	RUN_TEST(test_session_map);
 	RUN_TEST(test_session_map_same_hash);
 	RUN_TEST(test_damaged_tim2_is_bad);
+	RUN_TEST(test_stale_cover);
 	RUN_TEST(test_store_after_removal);
 	RUN_TEST(test_clean_temps);
 	RUN_TEST(test_convert_from_cache);
