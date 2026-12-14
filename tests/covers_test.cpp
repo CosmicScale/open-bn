@@ -143,37 +143,38 @@ static void test_encode_header_and_colors(void)
 		255,
 		0,
 		0,
-		255,
+		128,
 		0,
 		255,
 		0,
-		255,
+		128,
 		0,
 		0,
 		255,
-		255,
-		255,
-		0,
-		0,
+		128,
 		255,
 		0,
 		0,
+		128,
+		0,
+		0,
 		0,
 		0,
 		0,
 		0,
 		255,
-		255,
+		128,
 	};
 	unsigned char *f;
 	const unsigned char *clut;
 	int size;
 
-	TEST_ASSERT_EQUAL_INT(0, Tim2CoverEncode(rgba, 3, 2, &f, &size));
+	TEST_ASSERT_EQUAL_INT(0, Tim2CoverEncode(rgba, 3, 2, 0, &f, &size));
 	TEST_ASSERT_EQUAL_INT(64 + 6 + 1024, size);
 	TEST_ASSERT_EQUAL_MEMORY("TIM2", f, 4);
 	TEST_ASSERT_EQUAL_INT(4, f[4]);
 	TEST_ASSERT_EQUAL_INT(1, le16(f + 6));
+	TEST_ASSERT_EACH_EQUAL_HEX8(0, f + 8, 8);
 	TEST_ASSERT_EQUAL_UINT(48 + 6 + 1024, le32(f + 16));
 	TEST_ASSERT_EQUAL_UINT(1024, le32(f + 20));
 	TEST_ASSERT_EQUAL_UINT(6, le32(f + 24));
@@ -205,9 +206,9 @@ static void test_encode_palette_use(void)
 		rgba[4 * i] = (i % 200) * 8 / 7 & 0xf8;
 		rgba[4 * i + 1] = (i % 200) * 37 & 0xf8;
 		rgba[4 * i + 2] = (i % 200) & 0xf8;
-		rgba[4 * i + 3] = 255;
+		rgba[4 * i + 3] = 0x80;
 	}
-	TEST_ASSERT_EQUAL_INT(0, Tim2CoverEncode(rgba, 256, 256, &f, &size));
+	TEST_ASSERT_EQUAL_INT(0, Tim2CoverEncode(rgba, 256, 256, 0, &f, &size));
 	for (i = 0; i < 256 * 256; i++) {
 		const unsigned char *c = f + 64 + 65536 + 4 * f[64 + i];
 
@@ -220,7 +221,7 @@ static void test_encode_palette_use(void)
 		rgba[4 * i + 1] = i >> 8;
 		rgba[4 * i + 2] = i * 7;
 	}
-	TEST_ASSERT_EQUAL_INT(0, Tim2CoverEncode(rgba, 256, 256, &f, &size));
+	TEST_ASSERT_EQUAL_INT(0, Tim2CoverEncode(rgba, 256, 256, 0, &f, &size));
 	memset(used, 0, sizeof(used));
 	for (i = 0; i < 256 * 256; i++)
 		used[f[64 + i]] = 1;
@@ -230,14 +231,37 @@ static void test_encode_palette_use(void)
 	free(f);
 }
 
+/* Alpha on the GS scale: below 4 transparent, from 124 opaque, in between one entry per level; the creation
+   time given goes to bytes 8-15 as it is. */
+static void test_encode_alpha_and_ctime(void)
+{
+	static const unsigned char ctime[8] = { 0, 0x15, 0x2a, 0x09, 0x0d, 0x0c, 0xea, 0x07 };
+	unsigned char rgba[5 * 4] = { 10, 20, 30, 0, 10, 20, 30, 3, 200, 100, 50, 64, 40, 50, 60, 124, 40, 50, 60,
+		0x80 };
+	unsigned char *f;
+	const unsigned char *clut;
+	int size;
+
+	TEST_ASSERT_EQUAL_INT(0, Tim2CoverEncode(rgba, 5, 1, ctime, &f, &size));
+	TEST_ASSERT_EQUAL_MEMORY(ctime, f + 8, 8);
+	clut = f + 64 + 5;
+	TEST_ASSERT_EQUAL_INT(0, f[64]);
+	TEST_ASSERT_EQUAL_INT(0, f[64 + 1]);
+	TEST_ASSERT_EQUAL_INT(0, clut[3]);
+	TEST_ASSERT_EQUAL_HEX32(0x403264c8, le32(clut + 4 * f[64 + 2]));
+	TEST_ASSERT_EQUAL_INT(f[64 + 3], f[64 + 4]);
+	TEST_ASSERT_EQUAL_HEX32(0x803c3228, le32(clut + 4 * f[64 + 3]));
+	free(f);
+}
+
 static void test_encode_refuses_size(void)
 {
 	static unsigned char rgba[257 * 4];
 	unsigned char *f;
 	int size;
 
-	TEST_ASSERT_EQUAL_INT(-1, Tim2CoverEncode(rgba, 257, 1, &f, &size));
-	TEST_ASSERT_EQUAL_INT(-1, Tim2CoverEncode(rgba, 0, 1, &f, &size));
+	TEST_ASSERT_EQUAL_INT(-1, Tim2CoverEncode(rgba, 257, 1, 0, &f, &size));
+	TEST_ASSERT_EQUAL_INT(-1, Tim2CoverEncode(rgba, 0, 1, 0, &f, &size));
 }
 
 /* A 64 x 32 PNG, red on the left and green on the right, gives a file of 256 x 128 with the same colors and
@@ -338,6 +362,7 @@ extern "C" int __wrap_main(int, char **)
 	UNITY_BEGIN();
 	RUN_TEST(test_encode_header_and_colors);
 	RUN_TEST(test_encode_palette_use);
+	RUN_TEST(test_encode_alpha_and_ctime);
 	RUN_TEST(test_encode_refuses_size);
 	RUN_TEST(test_write_and_remove);
 	RUN_TEST(test_write_fails_cleanly);

@@ -10,6 +10,8 @@
 
 #define BINS 32768      /* 5 bits per channel */
 #define LEVELS 8        /* levels of alpha for the partly transparent pixels */
+#define CLEAR 4         /* alpha below this: transparent */
+#define OPAQUE 124      /* alpha from this up: opaque */
 #define HEADER_SIZE 64  /* file header and picture header */
 #define CLUT_SIZE 1024  /* 256 colors of 4 bytes */
 
@@ -22,7 +24,7 @@ struct CutBox {
 	int range;  /* that range, in 5-bit steps */
 };
 
-static int binChannel(int bin, int axis)
+static inline int binChannel(int bin, int axis)
 {
 	return (bin >> (10 - 5 * axis)) & 31;
 }
@@ -134,23 +136,106 @@ static int cutBoxes(const unsigned short *hist, unsigned short *bins, int nbins,
 	return n;
 }
 
-static int binOf(const unsigned char *p)
+static inline int binOf(const unsigned char *p)
 {
 	return (p[0] >> 3) << 10 | (p[1] >> 3) << 5 | p[2] >> 3;
 }
 
-/* Alpha 0-255 on the GS scale, 0x80 opaque. */
-static unsigned char gsAlpha(unsigned int a)
+static inline int distance(const unsigned char *c, int r, int g, int b)
 {
-	return (unsigned char)((a * 128 + 127) / 255);
+	int dr = r - c[0], dg = g - c[1], db = b - c[2];
+
+	return dr * dr + dg * dg + db * db;
 }
 
 /*
- * Reduces the RGBA pixels (alpha 0-255) of a width x height image, at most 256 x 256, to 8-bit indexes and
- * a palette of 256 colors, and stores the cover file in *file (malloc, *size bytes): the layout of the
- * cover archive. Returns 0, or -1 for a bad size or when memory runs out.
+ * Moves each bin to the nearest of the n colors of clut that have pixels (sum[k][3] != 0), measured from the
+ * middle of the bin. A bin leaves its box map[bin] only for a color strictly nearer, and of colors at the same
+ * distance takes the first, since ties are common. The colors are visited in order of the channel where they
+ * spread the most, outward from the bin; a side stops when that channel alone is farther than the best color
+ * so far.
  */
-int Tim2CoverEncode(const unsigned char *rgba, int width, int height, unsigned char **file, int *size)
+static void moveBins(unsigned char (*clut)[4], unsigned int (*sum)[4], int n, const unsigned short *bins, int nbins,
+    unsigned char *map)
+{
+	unsigned char order[256];
+	int from[256];  /* first position in order with a value of at least the index on the axis */
+	int lo[3] = { 255, 255, 255 };
+	int hi[3] = { 0, 0, 0 };
+	int axis = 0;
+	int m = 0;
+	int i, j, k, c;
+
+	for (k = 0; k < n; k++)
+		if (sum[k][3] != 0)
+			for (c = 0; c < 3; c++) {
+				if (clut[k][c] < lo[c])
+					lo[c] = clut[k][c];
+				if (clut[k][c] > hi[c])
+					hi[c] = clut[k][c];
+			}
+	for (c = 1; c < 3; c++)
+		if (hi[c] - lo[c] > hi[axis] - lo[axis])
+			axis = c;
+	for (k = 0; k < n; k++) {
+		if (sum[k][3] == 0)
+			continue;
+		for (j = m; j > 0 && clut[order[j - 1]][axis] > clut[k][axis]; j--)
+			order[j] = order[j - 1];
+		order[j] = (unsigned char)k;
+		m++;
+	}
+	for (i = 0, j = 0; i < 256; i++) {
+		while (j < m && clut[order[j]][axis] < i)
+			j++;
+		from[i] = j;
+	}
+	for (i = 0; i < nbins; i++) {
+		int b = bins[i];
+		int r = binChannel(b, 0) * 8 + 4;
+		int g = binChannel(b, 1) * 8 + 4;
+		int bl = binChannel(b, 2) * 8 + 4;
+		int x = binChannel(b, axis) * 8 + 4;
+		int own = map[b];
+		int bestK = own;
+		int bestD = distance(clut[own], r, g, bl);
+		int d, dx;
+
+		for (j = from[x]; j < m; j++) {
+			k = order[j];
+			dx = clut[k][axis] - x;
+			if (dx * dx > bestD)
+				break;
+			d = distance(clut[k], r, g, bl);
+			if (d < bestD || (d == bestD && bestK != own && k < bestK)) {
+				bestD = d;
+				bestK = k;
+			}
+		}
+		for (j = from[x] - 1; j >= 0; j--) {
+			k = order[j];
+			dx = x - clut[k][axis];
+			if (dx * dx > bestD)
+				break;
+			d = distance(clut[k], r, g, bl);
+			if (d < bestD || (d == bestD && bestK != own && k < bestK)) {
+				bestD = d;
+				bestK = k;
+			}
+		}
+		map[b] = (unsigned char)bestK;
+	}
+}
+
+/*
+ * Reduces the RGBA pixels of a width x height image, at most 256 x 256, to 8-bit indexes and a palette of 256
+ * colors, and stores the cover file in *file (malloc, *size bytes): the layout of the cover archive. Alpha is on
+ * the GS scale, 0 to 0x80, as bn's decoder leaves it. ctime, when not 0, is the 8-byte creation time of the
+ * partition the cover belongs to, stored as it is in the reserved bytes of the file header. Returns 0, or -1
+ * for a bad size or when memory runs out.
+ */
+int Tim2CoverEncode(const unsigned char *rgba, int width, int height, const unsigned char *ctime, unsigned char **file,
+    int *size)
 {
 	unsigned short *hist = 0;  /* pixels per bin, at most 0xffff */
 	unsigned short *bins = 0;
@@ -180,10 +265,10 @@ int Tim2CoverEncode(const unsigned char *rgba, int width, int height, unsigned c
 	for (i = 0; i < npix; i++) {
 		const unsigned char *p = rgba + 4 * i;
 
-		if (p[3] < 8) {
+		if (p[3] < CLEAR) {
 			hasClear = 1;
-		} else if (p[3] < 248) {
-			unsigned int *l = level[p[3] >> 5];
+		} else if (p[3] < OPAQUE) {
+			unsigned int *l = level[p[3] >> 4];
 
 			l[0] += p[0];
 			l[1] += p[1];
@@ -209,7 +294,7 @@ int Tim2CoverEncode(const unsigned char *rgba, int width, int height, unsigned c
 			clut[first][0] = (unsigned char)((level[k][0] + n / 2) / n);
 			clut[first][1] = (unsigned char)((level[k][1] + n / 2) / n);
 			clut[first][2] = (unsigned char)((level[k][2] + n / 2) / n);
-			clut[first][3] = gsAlpha((level[k][3] + n / 2) / n);
+			clut[first][3] = (unsigned char)((level[k][3] + n / 2) / n);
 			first++;
 		}
 	}
@@ -240,20 +325,27 @@ int Tim2CoverEncode(const unsigned char *rgba, int width, int height, unsigned c
 		for (i = boxes[k].start; i < boxes[k].start + boxes[k].count; i++)
 			map[bins[i]] = (unsigned char)k;
 
-	/* the colors of the boxes are the averages of their pixels; a second pass moves each bin to the
-	   nearest of those colors and averages again */
+	/* the colors of the boxes are the averages of their pixels; then each bin moves to the nearest of those
+	   colors and a second pass takes the averages again, writing the final indexes */
+	pixels = out + HEADER_SIZE;
 	for (pass = 0; pass < 2; pass++) {
 		memset(sum, 0, sizeof(sum));
 		for (i = 0; i < npix; i++) {
 			const unsigned char *p = rgba + 4 * i;
 
-			if (p[3] >= 248) {
-				unsigned int *s = sum[map[binOf(p)]];
+			if (p[3] < CLEAR) {
+				pixels[i] = 0;
+			} else if (p[3] < OPAQUE) {
+				pixels[i] = (unsigned char)levelEntry[p[3] >> 4];
+			} else {
+				int box = map[binOf(p)];
+				unsigned int *s = sum[box];
 
 				s[0] += p[0];
 				s[1] += p[1];
 				s[2] += p[2];
 				s[3]++;
+				pixels[i] = (unsigned char)(first + box);
 			}
 		}
 		for (k = 0; k < nboxes; k++) {
@@ -267,48 +359,8 @@ int Tim2CoverEncode(const unsigned char *rgba, int width, int height, unsigned c
 			}
 			c[3] = 0x80;
 		}
-		if (pass == 1)
-			break;
-		for (i = 0; i < nbins; i++) {
-			int b = bins[i];
-			int r = binChannel(b, 0) * 8 + 4;
-			int g = binChannel(b, 1) * 8 + 4;
-			int bl = binChannel(b, 2) * 8 + 4;
-			int bestK = map[b];
-			int bestD;
-
-			/* a bin leaves its box only for a color strictly nearer: the distance is measured from the
-			   middle of the bin, so ties are common */
-			{
-				const unsigned char *c = clut[first + bestK];
-				int dr = r - c[0], dg = g - c[1], db = bl - c[2];
-
-				bestD = dr * dr + dg * dg + db * db;
-			}
-			for (k = 0; k < nboxes; k++) {
-				const unsigned char *c = clut[first + k];
-				int dr = r - c[0], dg = g - c[1], db = bl - c[2];
-				int d = dr * dr + dg * dg + db * db;
-
-				if (sum[k][3] != 0 && d < bestD) {
-					bestD = d;
-					bestK = k;
-				}
-			}
-			map[b] = (unsigned char)bestK;
-		}
-	}
-
-	pixels = out + HEADER_SIZE;
-	for (i = 0; i < npix; i++) {
-		const unsigned char *p = rgba + 4 * i;
-
-		if (p[3] < 8)
-			pixels[i] = 0;
-		else if (p[3] < 248)
-			pixels[i] = (unsigned char)levelEntry[p[3] >> 5];
-		else
-			pixels[i] = (unsigned char)(first + map[binOf(p)]);
+		if (pass == 0)
+			moveBins(clut + first, sum, nboxes, bins, nbins, map);
 	}
 	memcpy(pixels + npix, clut, CLUT_SIZE);
 
@@ -317,6 +369,8 @@ int Tim2CoverEncode(const unsigned char *rgba, int width, int height, unsigned c
 	memcpy(out, "TIM2", 4);
 	out[4] = 4;
 	out[6] = 1;
+	if (ctime != 0)
+		memcpy(out + 8, ctime, 8);
 	{
 		unsigned char *h = out + 16;
 		unsigned int total = 48 + npix + CLUT_SIZE;

@@ -38,10 +38,15 @@ static void decoded(theImageDecoder::decoded_result result, int, int count, theI
     void **planes, void **, int width, int height, int *, int, int, theImageDecoder::pixel_format, void *ctx)
 {
 	CoverJob *job = (CoverJob *)ctx;
+	unsigned char *a;
+	int i;
 
 	if (result != theImageDecoder::RESULT_OK || count < 1 || format != theImageDecoder::PF_RGBA8888)
 		return;
-	if (Tim2CoverEncode((const unsigned char *)planes[0], width, height, &job->file, &job->size) != 0)
+	/* alpha to the GS scale, as thImageDecoder does for the pages */
+	for (i = 0, a = (unsigned char *)planes[0] + 3; i < width * height; i++, a += 4)
+		*a = (unsigned int)(*a + 1) >> 1;
+	if (Tim2CoverEncode((const unsigned char *)planes[0], width, height, 0, &job->file, &job->size) != 0)
 		job->file = 0;
 }
 
