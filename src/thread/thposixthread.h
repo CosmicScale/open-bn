@@ -87,6 +87,7 @@ public:
 	static thThreadQueue *getThreadIdleList(int a);
 	static void setThreadIdleListPolicy(int a, status_type_t policy);
 	static int getThreadIdleListPolicy(int a);
+	static int queuedThreads(int n);
 	static int checkThreadStart();
 	static int checkThreadFinish();
 	static void checkThread();

@@ -423,6 +423,12 @@ static int Tim2_LoadPicture(void *data, unsigned int size, TIM2_PIC_HEAD *pic, b
 		imgFmt = s_tim2Format[pic->imageType - 1].psm;
 	} else {
 		end = (unsigned char *)data + size;
+		/* a damaged header must not point outside the file nor reach the texture flags (levels - 1 << 24);
+		   the GS takes at most 1024x1024 and 7 levels */
+		if (pic->headerSize < sizeof(TIM2_PIC_HEAD) || pic->headerSize > (unsigned)(end - (unsigned char *)pic))
+			return -1;
+		if (w < 1 || h < 1 || w > 1024 || h > 1024 || pic->mipMapTextures < 1 || pic->mipMapTextures > 7)
+			return -1;
 		image = (unsigned char *)pic + pic->headerSize;
 		imgFmt = s_tim2Format[pic->imageType - 1].psm;
 		if (image) {
@@ -433,6 +439,10 @@ static int Tim2_LoadPicture(void *data, unsigned int size, TIM2_PIC_HEAD *pic, b
 			clut = 0;
 			clutFmt = -1;
 		} else {
+			if (pic->imageSize > (unsigned)(end - image))
+				return -1;
+			if ((pic->clutType & 0x3f) < 1 || (pic->clutType & 0x3f) > 6)
+				return -1;
 			clut = image + pic->imageSize;
 			csm = (pic->clutType & 0xc0) != 0;
 			clutFmt = s_tim2Format[(pic->clutType & 0x3f) - 1].psm;
