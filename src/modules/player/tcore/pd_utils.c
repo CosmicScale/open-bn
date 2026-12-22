@@ -43,7 +43,7 @@ void set_in_audio_info(tc_audio_info_t audio_info, pd_at3_param_t *at3_param_p)
 		{ 33000, 33, 169, 96, TC_TRUE },
 		{ 47000, 47, 119, 136, TC_TRUE },
 		{ 66000, 66, 84, 192, TC_TRUE },
-		{ 84000, 94, 59, 272, TC_TRUE },
+		{ 94000, 94, 59, 272, TC_TRUE },
 		{ 105000, 105, 53, 304, TC_FALSE },
 		{ 132000, 132, 42, 384, TC_FALSE },
 		{ 146000, 146, 38, 424, TC_FALSE },

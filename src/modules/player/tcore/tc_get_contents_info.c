@@ -156,7 +156,7 @@ tc_result_t tc_get_audio_info2(tc_mqt_context_t mqt_context, unsigned int track_
 		audio_info_p->stereo_mode = TC_STEREO_MODE_STEREO_JOINT;
 		break;
 	case 94:
-		audio_info_p->bitrate = 84000; /* NOTE: bug: 94000 */
+		audio_info_p->bitrate = 94000;
 		audio_info_p->stereo_mode = TC_STEREO_MODE_STEREO_JOINT;
 		break;
 	case 105:

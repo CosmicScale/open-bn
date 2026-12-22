@@ -387,17 +387,19 @@ static sal_value_t *load_prog(sal_value_t *sp)
 	sal_entry_t entry;
 	struct proc *p;
 	int n;
+	int size;
 
 	sp--;
 	s = (sal_string_t *)SAL_OBJECT(*sp);
+	size = s->len;
 	name = ((struct sal_module *)s->data)->name;
-	base = alloc_proc(s->len, 0, name, &n);
-	memmove(base, s->data, s->len);
+	base = alloc_proc(size, 0, name, &n);
+	memmove(base, s->data, size);
 	if (strcmp(name, "intrins") != 0) {
-		freemem(s->data, s->len);
+		freemem(s->data, size);
 	}
 	freemem(s, sizeof(sal_string_t));
-	mod_load(base, s->len); /* NOTE: bug: reads the string object after freeing it */
+	mod_load(base, size);
 	entry = mod_entry(base);
 	p = getproc(n);
 	if (p == (struct proc *)-1) {

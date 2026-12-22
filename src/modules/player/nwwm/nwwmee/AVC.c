@@ -317,7 +317,6 @@ void strncpy_pc2md(char *dst, char *src, short descriptor, int format, BYTE char
 			*dst++ = ':';
 			count = 3;
 		}
-		/* NOTE: bug: count is not advanced here, so size does not limit a half-width title. */
 		while (*src != '\0' && count < size - 1) {
 			if ((BYTE)*src < 0x20 || (*src >= '[' && *src <= ']')
 			    || ((BYTE)*src >= 0x7B && (BYTE)*src < 0xA6) || (BYTE)*src >= 0xE0) {
@@ -331,6 +330,7 @@ void strncpy_pc2md(char *dst, char *src, short descriptor, int format, BYTE char
 			}
 			dst++;
 			src++;
+			count++;
 		}
 	} else {
 		while (*src != '\0' && count < size - 1) {
@@ -1286,10 +1286,9 @@ error:
 }
 
 /*
- * Reads the plug configuration: the recording format, whether it is mono, and one more word.
- * NOTE: bug: the callers pass a single byte for the word.
+ * Reads the plug configuration: the recording format, whether it is mono, and the low byte of one more word.
  */
-BOOL ReadPlugConfigurationInfoBlock(int fd, BYTE *format, BYTE *mono, WORD *unknown)
+BOOL ReadPlugConfigurationInfoBlock(int fd, BYTE *format, BYTE *mono, BYTE *unknown)
 {
 	AVCCom cmd;
 	AVCCom rsp;
@@ -1336,7 +1335,7 @@ BOOL ReadPlugConfigurationInfoBlock(int fd, BYTE *format, BYTE *mono, WORD *unkn
 	}
 	*format = AVCCom_GetData(&rsp, 10);
 	*mono = AVCCom_GetData(&rsp, 11);
-	*unknown = (AVCCom_GetData(&rsp, 12) << 8) | AVCCom_GetData(&rsp, 13);
+	*unknown = AVCCom_GetData(&rsp, 13);
 	AVCCom_Free(&cmd);
 	AVCCom_Free(&rsp);
 	return TRUE;
@@ -1738,8 +1737,7 @@ BOOL ReadCurrentPositionIndicatorInfoBlock(int fd, int *track, int *position)
 		AVCCom_Free(&rsp);
 		return FALSE;
 	}
-	/* NOTE: bug: the 1 is added to the low byte alone, so track 256 reads as 511. */
-	*track = AVCCom_GetData(&rsp, 7) << 8 | AVCCom_GetData(&rsp, 8) + 1;
+	*track = (AVCCom_GetData(&rsp, 7) << 8 | AVCCom_GetData(&rsp, 8)) + 1;
 	*position = BCD(AVCCom_GetData(&rsp, 9)) * 3600000 + BCD(AVCCom_GetData(&rsp, 10)) * 60000
 	    + BCD(AVCCom_GetData(&rsp, 11)) * 1000 + BCD(AVCCom_GetData(&rsp, 12)) * 12;
 	AVCCom_Free(&cmd);
@@ -3163,11 +3161,8 @@ int NetMDSendData(int fd, BYTE *data, int size)
 	return size;
 }
 
-/*
- * The big-endian 32-bit word at p. NOTE: bug: p is not in parentheses, so for p = data + i * 4 the first byte is
- * *data + i * 4.
- */
-#define BYTES_TO_DWORD(p) ((*p << 24) + (*(p + 1) << 16) + (*(p + 2) << 8) | *(p + 3))
+/* The big-endian 32-bit word at p. */
+#define BYTES_TO_DWORD(p) (((p)[0] << 24) | ((p)[1] << 16) | ((p)[2] << 8) | (p)[3])
 
 /*
  * Runs one step of a check-out or check-in: data and size are what the command sends, recv_data and recv_size

@@ -183,8 +183,8 @@ tc_result_t netmd_co_init(netmd_co_data_t *data)
 			data->format = NETMD_RECORD_ATRAC3_132;
 			break;
 		default:
-			/* NOTE: bug: no function name for the %s, the bit rate takes its place */
-			write_log(TC_LOG_ERR, "%s() failed. not supported bitrate for CO: %d", data->at3_param.kbps);
+			write_log(TC_LOG_ERR, "%s() failed. not supported bitrate for CO: %d", __FUNCTION__,
+			    data->at3_param.kbps);
 			result = TC_ERR_DEVICE_UNSUPPORTED_BITRATE;
 			goto end;
 		}

@@ -11,14 +11,13 @@
 #include "qt/utils/ekb.h"
 
 /*
- * The ASN.1 tags of the values of an EKB. NOTE: bug: a definition of a variable where a typedef was meant, so every
- * unit that includes this header has a common asn_type_t.
+ * The ASN.1 tags of the values of an EKB.
  */
 enum asn_type {
 	ASN_TYPE_INTEGER = 2,
 	ASN_TYPE_OCTET_STRING = 4,
 	ASN_TYPE_ENUMERATED = 10,
 	ASN_TYPE_SEQUENCE = 48
-} asn_type_t;
+};
 
 #endif /* RI_MQT_PARAMS_H */

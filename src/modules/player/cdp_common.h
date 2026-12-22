@@ -304,7 +304,7 @@ int _sceCdTrayReq(int mode);
 typedef struct {
 	/* 0x00000 */ int fd; /* the drive */
 	/* 0x00004 */ int mode; /* as CdRippingStart was given it */
-	/* 0x00008 */ int status; /* 1 started, 2 ripping, 0 done or cancelled */
+	/* 0x00008 */ volatile int status; /* 1 started, 2 ripping, 0 done, -1 failed or cancelled */
 	/* 0x0000C */ int track; /* percent of the current track */
 	/* 0x00010 */ int progress; /* percent of the whole job */
 	/* 0x00014 */ volatile int cancel;
@@ -320,7 +320,6 @@ typedef struct {
 extern CDRIP cdrip;
 int sighandle(int sig);
 int GetTOC_LBA(struct cdrom_tochdr *hdr, struct cdrom_tocentry *ent);
-int CdRippingThread(void *arg);
 int CdRippingStart(int mode, char *dir, int play);
 void CdRippingGetStat(int *status, int *track, int *progress);
 int CdRippingCancel(void);

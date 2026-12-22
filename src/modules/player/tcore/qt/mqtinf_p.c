@@ -767,12 +767,12 @@ void mqtPrintTrackHeaderAtom(MqtTrackHeaderAtom *atom)
 	bytendump(atom->Reserved1, 4);
 	printf("Duration:%d\n", atom->Duration);
 	printf("Reserved2:");
-	bytendump(atom->Reserved1, 8); /* NOTE: bug: dumps Reserved1 instead of Reserved2 */
+	bytendump(atom->Reserved2, 8);
 	printf("Layer:%d\n", atom->Layer);
 	printf("AlternateGroup:%d\n", atom->AlternateGroup);
 	printf("Volume:%d\n", atom->Volume);
 	printf("Reserved3:");
-	bytendump(atom->Reserved1, 2); /* NOTE: bug: dumps Reserved1 instead of Reserved3 */
+	bytendump(atom->Reserved3, 2);
 	printf("Matrix:\n");
 	for (i = 0; i < 3; i++) {
 		for (j = 0; j < 3; j++) {
@@ -2684,10 +2684,9 @@ mqt_ret_t mqtFGetSDPAtom(int fd, u_int64_t offset, MqtSDPAtom *atom)
 	len = atom->AtomSize - 8;
 	text = atom->data;
 	while (len != 0) {
-		/* NOTE: bug: a read of the whole text is expected, so a text longer than 1024 bytes fails */
 		n = mqtRead(fd, text, len > 1024 ? 1024 : len);
-		if (n != len) {
-			return mqtFullReadErr(fd, len);
+		if (n <= 0) {
+			return mqtFullReadErr(fd, n);
 		}
 		text += n;
 		len -= n;
@@ -2922,7 +2921,7 @@ mqt_ret_t mqtFGetMediaDataAtom(int fd, MqtMediaDataAtom *atom)
 		p = buf;
 		mqtRead(fd, p, 8);
 		atom->atom_size_ext_upper = MQT_GET_UINT32(p);
-		atom->atom_size_ext_lower = MQT_GET_UINT32(p); /* NOTE: bug: the upper half again, p is not advanced */
+		atom->atom_size_ext_lower = MQT_GET_UINT32(p + 4);
 	}
 	atom->infd = fd;
 	return MQT_RET_OK;

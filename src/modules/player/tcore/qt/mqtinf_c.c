@@ -1206,9 +1206,9 @@ mqt_ret_t mqtWriteSDPAtom(int fd, u_char **buf_p, void *data)
 		if (fd != 0) {
 			n = write(fd, p, end - p > MQT_COPY_UNIT ? MQT_COPY_UNIT : end - p);
 		} else {
-			/* NOTE: bug: n stays 0, so a text that is not empty is copied again and again */
-			bytencpy(*buf_p, p, end - p > MQT_COPY_UNIT ? MQT_COPY_UNIT : end - p);
-			*buf_p += end - p > MQT_COPY_UNIT ? MQT_COPY_UNIT : end - p;
+			n = end - p > MQT_COPY_UNIT ? MQT_COPY_UNIT : end - p;
+			bytencpy(*buf_p, p, n);
+			*buf_p += n;
 		}
 	}
 	if (n < 0) {

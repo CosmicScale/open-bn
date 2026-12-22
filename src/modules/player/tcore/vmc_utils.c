@@ -45,7 +45,7 @@ tc_result_t vmc_co_init(vmc_checkout_context_t *context)
 	}
 	data->fno++;
 	data->space = VMCFileSpace(fd);
-	if (data->space < 0) { /* NOTE: bug: space is unsigned, the test is never true */
+	if ((int)data->space == -1) {
 		write_log(TC_LOG_ERR, "%s() %d Can't read vmc file space.", __FUNCTION__, __LINE__);
 		return TC_ERR_DEVICE_IO;
 	}
@@ -286,7 +286,7 @@ tc_result_t vmc_ci_auth(tc_pd_t *pd_p, struct falcon_track *track)
 	command.data[39] = cont.generation;
 	if (!VMCSendCommand(fd, &command)) {
 		write_log(TC_LOG_ERR, "%s() %d VMCSendCommand()", __FUNCTION__, __LINE__);
-		return result; /* NOTE: bug: result is TC_OK here, the failure is not reported */
+		return TC_ERR_DEVICE_IO;
 	}
 	memset(&command, 0, sizeof(command));
 	command.type = VMC_CHECK_CONTENTS_ACK;

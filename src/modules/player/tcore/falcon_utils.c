@@ -38,7 +38,7 @@ tc_result_t falcon_co_init(struct falcon_co_context *context)
 	}
 	track->fno++;
 	track->space = FalconFileSpace(fd);
-	if (track->space < 0) { /* NOTE: bug: space is unsigned, the test is never true */
+	if ((int)track->space == -1) {
 		write_log(TC_LOG_ERR, "%s() %d FalconFileSpace()", __FUNCTION__, __LINE__);
 		return TC_ERR_DEVICE_IO;
 	}
@@ -246,7 +246,7 @@ tc_result_t falcon_ci_auth(struct falcon_progress *progress, struct falcon_track
 	command.data[39] = cont.generation;
 	if (!FalconSendCommand(fd, &command)) {
 		write_log(TC_LOG_ERR, "%s() %d FalconSendCommand()", __FUNCTION__, __LINE__);
-		return result; /* NOTE: bug: result is TC_OK here, the failure is not reported */
+		return TC_ERR_DEVICE_IO;
 	}
 	memset(&command, 0, sizeof(command));
 	command.type = FALCON_CHECK_CONTENTS_ACK;

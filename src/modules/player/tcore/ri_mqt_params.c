@@ -147,15 +147,10 @@ tc_result_t ri_extract_content_params(int cfd, off_t track_offset, rule_params_s
 		num_of_params++;
 		mqtsinf_idx += size - 8;
 	}
-	size_of_params = cattr_idx - (u_char *)param_buf;
+	size_of_params = cattr_idx - ((u_char *)param_buf->data + *param_offset);
 
 	param_buf->numofparam += num_of_params;
 	*param_offset += size_of_params;
-
-	/*
-	 * NOTE: bug: size_of_params counts the header of the parameters and the old offset again (the callers
-	 * ignore it).
-	 */
 	return TC_OK;
 }
 
@@ -472,13 +467,7 @@ static int i_conv_csig(u_int8_t *dest, const u_int8_t *src, u_int32_t entity_id,
 	 *
 	 * that is the signature entry with the type of the atom in place of the algorithm ID.
 	 *
-	 * NOTE: bug: the signatures are skipped by their size, not padded to four bytes like the
-	 * certificates, and the size of the atom written is that of the entry, not padded.
-	 *
-	 *
-	 *
-	 *
-	 *
+	 * The size of the atom written is that of the entry, not padded.
 	 */
 	src += 28;
 	n_sig = I_GET_UINT32(src);
@@ -492,7 +481,7 @@ static int i_conv_csig(u_int8_t *dest, const u_int8_t *src, u_int32_t entity_id,
 		if (id == algo_id) {
 			break;
 		}
-		src += sz - 8;
+		src += I_ALIGN4(sz) - 8;
 	}
 
 	if (i >= n_sig) {

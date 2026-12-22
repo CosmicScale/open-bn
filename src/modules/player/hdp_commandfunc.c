@@ -200,12 +200,12 @@ void hdpSetPlayTimeData(void)
 	total = 0;
 	switch (gHdpCommon.playTimeMode) {
 	case 0: /* the elapsed time of the track */
-		gHdpCommon.dispMin = gHdpCommon.time.min;
-		gHdpCommon.dispSec = gHdpCommon.time.sec;
+		gHdpCommon.dispMin = btoi(gHdpCommon.time.min);
+		gHdpCommon.dispSec = btoi(gHdpCommon.time.sec);
 		break;
 	case 1: /* the time left in the track */
 		total = gHdpCommon.toc[hdpGetTocInfNum(gHdpCommon.playIndex)].size / CD_FRAMES;
-		elapsed = gHdpCommon.time.min * CD_SECS + gHdpCommon.time.sec; /* NOTE: bug: time is in BCD */
+		elapsed = btoi(gHdpCommon.time.min) * CD_SECS + btoi(gHdpCommon.time.sec);
 		if (total >= elapsed) {
 			total -= elapsed;
 			gHdpCommon.dispMin = total / CD_SECS;
@@ -219,7 +219,7 @@ void hdpSetPlayTimeData(void)
 		for (i = 0; i < gHdpCommon.playIndex; i++)
 			total += gHdpCommon.toc[hdpGetTocInfNum(i)].size;
 		total /= CD_FRAMES;
-		total += gHdpCommon.time.min * CD_SECS + gHdpCommon.time.sec;
+		total += btoi(gHdpCommon.time.min) * CD_SECS + btoi(gHdpCommon.time.sec);
 		gHdpCommon.dispMin = total / CD_SECS;
 		gHdpCommon.dispSec = total % CD_SECS;
 		break;
@@ -227,7 +227,7 @@ void hdpSetPlayTimeData(void)
 		for (i = gHdpCommon.playIndex; i < gHdpCommon.playEnd; i++)
 			total += gHdpCommon.toc[hdpGetTocInfNum(i)].size;
 		total /= CD_FRAMES;
-		elapsed = gHdpCommon.time.min * CD_SECS + gHdpCommon.time.sec;
+		elapsed = btoi(gHdpCommon.time.min) * CD_SECS + btoi(gHdpCommon.time.sec);
 		if (total >= elapsed)
 			total -= elapsed;
 		gHdpCommon.dispMin = total / CD_SECS;

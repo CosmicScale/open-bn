@@ -35,11 +35,10 @@ BOOL RecvAVCBufClear(int fd)
 {
 	BYTE status[4];
 	BYTE frame[AVC_FRAME_SIZE];
-	DWORD received;
 	DWORD length;
 
 	status[0] = 0;
-	if (!SonyUsbControlRecive(fd, NETMD_REQUEST_STATUS, status, 4, &received)) {
+	if (!SonyUsbControlRecive(fd, NETMD_REQUEST_STATUS, status, 4)) {
 		return FALSE;
 	}
 	if (status[0] == 0) {
@@ -49,19 +48,18 @@ BOOL RecvAVCBufClear(int fd)
 	if (length > AVC_FRAME_SIZE) {
 		length = AVC_FRAME_SIZE;
 	}
-	return SonyUsbControlRecive(fd, NETMD_REQUEST_RESPONSE, frame, length, &received) != 0;
+	return SonyUsbControlRecive(fd, NETMD_REQUEST_RESPONSE, frame, length);
 }
 
 BOOL NetMDCtrlRecvEmpty(int fd, BYTE *status)
 {
 	BYTE ready[4];
 	BYTE frame[AVC_FRAME_SIZE];
-	DWORD received;
 	DWORD length;
 
 	*status = 0;
 	ready[0] = 0;
-	if (!SonyUsbControlRecive(fd, NETMD_REQUEST_STATUS, ready, 4, &received)) {
+	if (!SonyUsbControlRecive(fd, NETMD_REQUEST_STATUS, ready, 4)) {
 		return FALSE;
 	}
 	if (ready[0] == 0) {
@@ -71,7 +69,7 @@ BOOL NetMDCtrlRecvEmpty(int fd, BYTE *status)
 	if (length > AVC_FRAME_SIZE) {
 		length = AVC_FRAME_SIZE;
 	}
-	if (SonyUsbControlRecive(fd, NETMD_REQUEST_RESPONSE, frame, length, &received) && received > VDC_STATUS) {
+	if (SonyUsbControlRecive(fd, NETMD_REQUEST_RESPONSE, frame, length) && length > VDC_STATUS) {
 		*status = frame[VDC_STATUS];
 	}
 	return FALSE;
@@ -104,11 +102,10 @@ BOOL SendAVC(int fd, BYTE *frame, DWORD length)
 BOOL RecvAVCNoWait(int fd, BYTE *frame, DWORD *length)
 {
 	BYTE status[4];
-	DWORD received;
 
 	status[0] = 0;
 	do {
-		if (!SonyUsbControlRecive(fd, NETMD_REQUEST_STATUS, status, 4, &received)) {
+		if (!SonyUsbControlRecive(fd, NETMD_REQUEST_STATUS, status, 4)) {
 			SetBusy(FALSE);
 			return FALSE;
 		}
@@ -120,7 +117,7 @@ BOOL RecvAVCNoWait(int fd, BYTE *frame, DWORD *length)
 	if (*length > AVC_FRAME_SIZE) {
 		*length = AVC_FRAME_SIZE;
 	}
-	if (!SonyUsbControlRecive(fd, NETMD_REQUEST_RESPONSE, frame, *length, &received)) {
+	if (!SonyUsbControlRecive(fd, NETMD_REQUEST_RESPONSE, frame, *length)) {
 		SetBusy(FALSE);
 		return FALSE;
 	}
@@ -147,7 +144,8 @@ BOOL NetMDUsbControlRecv(int fd, DWORD request, BYTE *data, DWORD length, DWORD 
 	BOOL ret;
 
 	if (request == 0xFF) {
-		ret = SonyUsbControlRecive(fd, 0xFF, data, length, received);
+		ret = SonyUsbControlRecive(fd, 0xFF, data, length);
+		*received = ret ? length : 0;
 	} else {
 		ret = RecvAVC(fd, data, received);
 	}
@@ -268,7 +266,10 @@ BOOL AVCCom_Recv(AVCCom *com, int fd)
 	BOOL ret;
 
 	size = AVC_HEADER_SIZE + com->opnum + com->dtnum;
-	ret = RecvAVC(fd, frame, &received);
+	if (!RecvAVC(fd, frame, &received)) {
+		return FALSE;
+	}
+	ret = TRUE;
 	if (com->dtnum != 0 && (WORD)received > AVC_HEADER_SIZE + com->opnum) {
 		if ((WORD)received < AVC_HEADER_SIZE + com->opnum || com->opnum < 4) {
 			return FALSE;
@@ -355,7 +356,10 @@ BOOL AVCVDCom_Recv(AVCCom *com, int fd, BOOL wait)
 
 	size = AVC_HEADER_SIZE + com->opnum + com->dtnum;
 	if (wait) {
-		ret = RecvAVC(fd, frame, &received);
+		if (!RecvAVC(fd, frame, &received)) {
+			return FALSE;
+		}
+		ret = TRUE;
 	} else {
 		ret = RecvAVCNoWait(fd, frame, &received);
 	}

@@ -199,7 +199,6 @@ BOOL FalconSetUserName(int fd, char *name)
 		char name[32];
 	} cmd;
 	FALCON_ACK ack;
-	DWORD len;
 	short i, j;
 
 	if (WaitForSingleObject(hMutex, NWWM_TIMEOUT) > WAIT_ABANDONED) {
@@ -230,8 +229,7 @@ BOOL FalconSetUserName(int fd, char *name)
 			return FALSE;
 		}
 		memset(&ack, 0, sizeof(ack));
-		len = 0;
-		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack), &len)) {
+		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack))) {
 			break;
 		}
 	}
@@ -263,7 +261,6 @@ BOOL FalconGetUserName(int fd, char *name)
 		char name[32];
 	} reply;
 	FALCON_ACK ack;
-	DWORD len;
 	short i, j, k;
 
 	if (WaitForSingleObject(hMutex, NWWM_TIMEOUT) > WAIT_ABANDONED) {
@@ -294,8 +291,7 @@ BOOL FalconGetUserName(int fd, char *name)
 				return FALSE;
 			}
 			memset(&ack, 0, sizeof(ack));
-			len = 0;
-			if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack), &len)) {
+			if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack))) {
 				break;
 			}
 		}
@@ -310,8 +306,7 @@ BOOL FalconGetUserName(int fd, char *name)
 			return FALSE;
 		}
 		memset(&reply, 0, sizeof(reply));
-		len = 0;
-		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &reply, sizeof(reply), &len)) {
+		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &reply, sizeof(reply))) {
 			break;
 		}
 	}
@@ -363,7 +358,6 @@ BOOL FalconOpenMgSndAuthReq(int fd, struct falcon_command *command)
 		BYTE param[24];
 	} cmd;
 	FALCON_ACK ack;
-	DWORD len;
 	short i, j;
 
 	if (WaitForSingleObject(hMutex, NWWM_TIMEOUT) > WAIT_ABANDONED) {
@@ -389,8 +383,7 @@ BOOL FalconOpenMgSndAuthReq(int fd, struct falcon_command *command)
 			return FALSE;
 		}
 		memset(&ack, 0, sizeof(ack));
-		len = 0;
-		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack), &len)) {
+		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack))) {
 			break;
 		}
 	}
@@ -417,7 +410,6 @@ BOOL FalconOpenMgSndContentsKeyInd(int fd, struct falcon_command *command)
 		BYTE param[32];
 	} cmd;
 	FALCON_ACK ack;
-	DWORD len;
 	short i, j;
 
 	if (WaitForSingleObject(hMutex, NWWM_TIMEOUT) > WAIT_ABANDONED) {
@@ -442,8 +434,7 @@ BOOL FalconOpenMgSndContentsKeyInd(int fd, struct falcon_command *command)
 			return FALSE;
 		}
 		memset(&ack, 0, sizeof(ack));
-		len = 0;
-		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack), &len)) {
+		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack))) {
 			break;
 		}
 	}
@@ -470,7 +461,6 @@ BOOL FalconOpenMgSndChekContentsReq(int fd, struct falcon_command *command)
 		BYTE param[40];
 	} cmd;
 	FALCON_ACK ack;
-	DWORD len;
 	short i, j;
 
 	if (WaitForSingleObject(hMutex, NWWM_TIMEOUT) > WAIT_ABANDONED) {
@@ -497,8 +487,7 @@ BOOL FalconOpenMgSndChekContentsReq(int fd, struct falcon_command *command)
 			return FALSE;
 		}
 		memset(&ack, 0, sizeof(ack));
-		len = 0;
-		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack), &len)) {
+		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack))) {
 			break;
 		}
 	}
@@ -540,7 +529,6 @@ BOOL FalconOpenMgRcvAuthAck(int fd, struct falcon_command *command)
 		FALCON_HEADER head;
 		BYTE param[40];
 	} reply;
-	DWORD len;
 
 	if (WaitForSingleObject(hMutex, NWWM_TIMEOUT) > WAIT_ABANDONED) {
 		ReleaseMutex(hMutex);
@@ -548,8 +536,7 @@ BOOL FalconOpenMgRcvAuthAck(int fd, struct falcon_command *command)
 	}
 	FlaconLog(FALCON_LOG_OPENMG_RCV_AUTH_ACK, FALCON_LOG_START, 0, __LINE__);
 	memset(&reply, 0, sizeof(reply));
-	len = 0;
-	if (!SonyUsbControlRecive(fd, FALCON_REQUEST, &reply, sizeof(reply), &len)) {
+	if (!SonyUsbControlRecive(fd, FALCON_REQUEST, &reply, sizeof(reply))) {
 		FlaconLog(FALCON_LOG_OPENMG_RCV_AUTH_ACK, FALCON_LOG_END, FALSE, __LINE__);
 		ReleaseMutex(hMutex);
 		return FALSE;
@@ -572,7 +559,6 @@ BOOL FalconOpenMgRcvCheckContentsAck(int fd, struct falcon_command *command)
 		FALCON_HEADER head;
 		BYTE param[24];
 	} reply;
-	DWORD len;
 
 	if (WaitForSingleObject(hMutex, NWWM_TIMEOUT) > WAIT_ABANDONED) {
 		ReleaseMutex(hMutex);
@@ -580,8 +566,7 @@ BOOL FalconOpenMgRcvCheckContentsAck(int fd, struct falcon_command *command)
 	}
 	FlaconLog(FALCON_LOG_OPENMG_RCV_CHECK_CONTENTS_ACK, FALCON_LOG_START, 0, __LINE__);
 	memset(&reply, 0, sizeof(reply));
-	len = 0;
-	if (!SonyUsbControlRecive(fd, FALCON_REQUEST, &reply, sizeof(reply), &len)) {
+	if (!SonyUsbControlRecive(fd, FALCON_REQUEST, &reply, sizeof(reply))) {
 		FlaconLog(FALCON_LOG_OPENMG_RCV_CHECK_CONTENTS_ACK, FALCON_LOG_END, FALSE, __LINE__);
 		ReleaseMutex(hMutex);
 		return FALSE;
@@ -611,7 +596,6 @@ int FalconReadFileInfo(int fd, int fno, BYTE *info, DWORD size)
 		BYTE info[512];
 	} reply;
 	FALCON_ACK ack;
-	DWORD len;
 	short i, j, k;
 
 	if (WaitForSingleObject(hMutex, NWWM_TIMEOUT) > WAIT_ABANDONED) {
@@ -643,8 +627,7 @@ int FalconReadFileInfo(int fd, int fno, BYTE *info, DWORD size)
 				return -1;
 			}
 			memset(&ack, 0, sizeof(ack));
-			len = 0;
-			if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack), &len)) {
+			if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack))) {
 				break;
 			}
 		}
@@ -659,7 +642,7 @@ int FalconReadFileInfo(int fd, int fno, BYTE *info, DWORD size)
 			return -1;
 		}
 		memset(&reply, 0, sizeof(reply));
-		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &reply, sizeof(reply), &len)) {
+		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &reply, sizeof(reply))) {
 			break;
 		}
 	}
@@ -761,7 +744,6 @@ int FalconWriteFileLength(int fd, long size, DWORD fno, WORD codec, BYTE *apdx)
 		BYTE apdx[64];
 	} cmd;
 	FALCON_ACK ack;
-	DWORD len;
 	short i, j;
 
 	if (WaitForSingleObject(hMutex, NWWM_TIMEOUT) > WAIT_ABANDONED) {
@@ -794,8 +776,7 @@ int FalconWriteFileLength(int fd, long size, DWORD fno, WORD codec, BYTE *apdx)
 			return -1;
 		}
 		memset(&ack, 0, sizeof(ack));
-		len = 0;
-		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack), &len)) {
+		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack))) {
 			break;
 		}
 	}
@@ -830,7 +811,6 @@ BOOL FalconReadWriteComp(int fd)
 		DWORD dwFno;
 	} cmd;
 	FALCON_ACK ack;
-	DWORD len;
 	short i, j;
 
 	FlaconLog(FALCON_LOG_READ_WRITE_COMP, FALCON_LOG_START, 0, __LINE__);
@@ -850,8 +830,7 @@ BOOL FalconReadWriteComp(int fd)
 			return FALSE;
 		}
 		memset(&ack, 0, sizeof(ack));
-		len = 0;
-		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack), &len)) {
+		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack))) {
 			break;
 		}
 	}
@@ -872,7 +851,6 @@ BOOL FalconReadWriteStop(int fd)
 {
 	FALCON_HEADER cmd;
 	FALCON_ACK ack;
-	DWORD len;
 	short i, j;
 
 	if (WaitForSingleObject(hMutex, NWWM_TIMEOUT) > WAIT_ABANDONED) {
@@ -896,8 +874,7 @@ BOOL FalconReadWriteStop(int fd)
 			return FALSE;
 		}
 		memset(&ack, 0, sizeof(ack));
-		len = 0;
-		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack), &len)) {
+		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack))) {
 			break;
 		}
 	}
@@ -991,7 +968,6 @@ int FalconDeleteFile(int fd, DWORD fno)
 		DWORD dwFno;
 	} cmd;
 	FALCON_ACK ack;
-	DWORD len;
 	short i, j;
 
 	if (WaitForSingleObject(hMutex, NWWM_TIMEOUT) > WAIT_ABANDONED) {
@@ -1016,8 +992,7 @@ int FalconDeleteFile(int fd, DWORD fno)
 			return -1;
 		}
 		memset(&ack, 0, sizeof(ack));
-		len = 0;
-		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack), &len)) {
+		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack))) {
 			break;
 		}
 	}
@@ -1050,7 +1025,6 @@ int FalconFileCount(int fd)
 		DWORD dwCount;
 	} reply;
 	FALCON_ACK ack;
-	DWORD len;
 	short i, j, k;
 
 	if (WaitForSingleObject(hMutex, NWWM_TIMEOUT) > WAIT_ABANDONED) {
@@ -1075,8 +1049,7 @@ int FalconFileCount(int fd)
 				return -1;
 			}
 			memset(&ack, 0, sizeof(ack));
-			len = 0;
-			if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack), &len)) {
+			if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack))) {
 				break;
 			}
 		}
@@ -1091,8 +1064,7 @@ int FalconFileCount(int fd)
 			return -1;
 		}
 		memset(&reply, 0, sizeof(reply));
-		len = 0;
-		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &reply, sizeof(reply), &len)) {
+		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &reply, sizeof(reply))) {
 			break;
 		}
 	}
@@ -1121,7 +1093,6 @@ int FalconFileSpace(int fd)
 		DWORD dwSpace;
 	} reply;
 	FALCON_ACK ack;
-	DWORD len;
 	short i, j, k;
 
 	if (WaitForSingleObject(hMutex, NWWM_TIMEOUT) > WAIT_ABANDONED) {
@@ -1146,8 +1117,7 @@ int FalconFileSpace(int fd)
 				return -1;
 			}
 			memset(&ack, 0, sizeof(ack));
-			len = 0;
-			if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack), &len)) {
+			if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack))) {
 				break;
 			}
 		}
@@ -1162,8 +1132,7 @@ int FalconFileSpace(int fd)
 			return -1;
 		}
 		memset(&reply, 0, sizeof(reply));
-		len = 0;
-		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &reply, sizeof(reply), &len)) {
+		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &reply, sizeof(reply))) {
 			break;
 		}
 	}
@@ -1197,7 +1166,6 @@ BOOL FalconReadCodecInfo(int fd, DWORD fno, WORD *codec)
 		WORD wReserved;
 	} reply;
 	FALCON_ACK ack;
-	DWORD len;
 	short i, j, k;
 
 	if (WaitForSingleObject(hMutex, NWWM_TIMEOUT) > WAIT_ABANDONED) {
@@ -1223,8 +1191,7 @@ BOOL FalconReadCodecInfo(int fd, DWORD fno, WORD *codec)
 				return FALSE;
 			}
 			memset(&ack, 0, sizeof(ack));
-			len = 0;
-			if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack), &len)) {
+			if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack))) {
 				break;
 			}
 		}
@@ -1239,8 +1206,7 @@ BOOL FalconReadCodecInfo(int fd, DWORD fno, WORD *codec)
 			return FALSE;
 		}
 		memset(&reply, 0, sizeof(reply));
-		len = 0;
-		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &reply, sizeof(reply), &len)) {
+		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &reply, sizeof(reply))) {
 			break;
 		}
 	}
@@ -1281,7 +1247,6 @@ BOOL FalconReadMusicTitle(int fd, DWORD fno, char *title, DWORD size)
 		BYTE reserved[3];
 	} reply;
 	FALCON_ACK ack;
-	DWORD len;
 	int offset = 0;
 	BOOL more;
 	short i, j, k;
@@ -1316,8 +1281,7 @@ BOOL FalconReadMusicTitle(int fd, DWORD fno, char *title, DWORD size)
 					return FALSE;
 				}
 				memset(&ack, 0, sizeof(ack));
-				len = 0;
-				if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack), &len)) {
+				if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack))) {
 					break;
 				}
 			}
@@ -1332,8 +1296,7 @@ BOOL FalconReadMusicTitle(int fd, DWORD fno, char *title, DWORD size)
 				return FALSE;
 			}
 			memset(&reply, 0, sizeof(reply));
-			len = 0;
-			if (SonyUsbControlRecive(fd, FALCON_REQUEST, &reply, sizeof(reply), &len)) {
+			if (SonyUsbControlRecive(fd, FALCON_REQUEST, &reply, sizeof(reply))) {
 				break;
 			}
 		}
@@ -1378,7 +1341,6 @@ BOOL FalconReadMusicArtist(int fd, DWORD fno, char *artist, DWORD size)
 		BYTE reserved[3];
 	} reply;
 	FALCON_ACK ack;
-	DWORD len;
 	int offset = 0;
 	BOOL more;
 	short i, j, k;
@@ -1413,8 +1375,7 @@ BOOL FalconReadMusicArtist(int fd, DWORD fno, char *artist, DWORD size)
 					return FALSE;
 				}
 				memset(&ack, 0, sizeof(ack));
-				len = 0;
-				if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack), &len)) {
+				if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack))) {
 					break;
 				}
 			}
@@ -1429,8 +1390,7 @@ BOOL FalconReadMusicArtist(int fd, DWORD fno, char *artist, DWORD size)
 				return FALSE;
 			}
 			memset(&reply, 0, sizeof(reply));
-			len = 0;
-			if (SonyUsbControlRecive(fd, FALCON_REQUEST, &reply, sizeof(reply), &len)) {
+			if (SonyUsbControlRecive(fd, FALCON_REQUEST, &reply, sizeof(reply))) {
 				break;
 			}
 		}
@@ -1468,7 +1428,6 @@ BOOL FalconWriteCodecInfo(int fd, DWORD fno, WORD codec)
 		WORD wReserved;
 	} cmd;
 	FALCON_ACK ack;
-	DWORD len;
 	short i, j;
 
 	if (WaitForSingleObject(hMutex, NWWM_TIMEOUT) > WAIT_ABANDONED) {
@@ -1494,8 +1453,7 @@ BOOL FalconWriteCodecInfo(int fd, DWORD fno, WORD codec)
 			return FALSE;
 		}
 		memset(&ack, 0, sizeof(ack));
-		len = 0;
-		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack), &len)) {
+		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack))) {
 			break;
 		}
 	}
@@ -1527,7 +1485,6 @@ BOOL FalconWriteMusicTitle(int fd, DWORD fno, char *title, DWORD size)
 		BYTE reserved[2];
 	} cmd;
 	FALCON_ACK ack;
-	DWORD len;
 	DWORD left;
 	BYTE seq = 0;
 	BOOL more;
@@ -1574,8 +1531,7 @@ BOOL FalconWriteMusicTitle(int fd, DWORD fno, char *title, DWORD size)
 				return FALSE;
 			}
 			memset(&ack, 0, sizeof(ack));
-			len = 0;
-			if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack), &len)) {
+			if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack))) {
 				break;
 			}
 		}
@@ -1608,7 +1564,6 @@ BOOL FalconWriteMusicArtist(int fd, DWORD fno, char *artist, DWORD size)
 		BYTE reserved[2];
 	} cmd;
 	FALCON_ACK ack;
-	DWORD len;
 	DWORD left;
 	BYTE seq = 0;
 	BOOL more;
@@ -1655,8 +1610,7 @@ BOOL FalconWriteMusicArtist(int fd, DWORD fno, char *artist, DWORD size)
 				return FALSE;
 			}
 			memset(&ack, 0, sizeof(ack));
-			len = 0;
-			if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack), &len)) {
+			if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack))) {
 				break;
 			}
 		}
@@ -1709,7 +1663,6 @@ int FalconExchangeTrack(int fd, DWORD fno1, DWORD fno2)
 		DWORD dwFno2;
 	} cmd;
 	FALCON_ACK ack;
-	DWORD len;
 	short i, j;
 
 	if (WaitForSingleObject(hMutex, NWWM_TIMEOUT) > WAIT_ABANDONED) {
@@ -1719,7 +1672,8 @@ int FalconExchangeTrack(int fd, DWORD fno1, DWORD fno2)
 	FlaconLog(FALCON_LOG_EXCHANGE_TRACK, FALCON_LOG_START, 0, __LINE__);
 	if (fno1 == fno2) {
 		FlaconLog(FALCON_LOG_EXCHANGE_TRACK, FALCON_LOG_END, -1, __LINE__);
-		return -1; /* NOTE: bug: the mutex is not released */
+		ReleaseMutex(hMutex);
+		return -1;
 	}
 	memset(&cmd, 0, sizeof(cmd));
 	cmd.head.dwTrnsNo = FALCON_TRNS_NO();
@@ -1739,8 +1693,7 @@ int FalconExchangeTrack(int fd, DWORD fno1, DWORD fno2)
 			return -1;
 		}
 		memset(&ack, 0, sizeof(ack));
-		len = 0;
-		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack), &len)) {
+		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack))) {
 			break;
 		}
 	}
@@ -1772,7 +1725,6 @@ BOOL FalconStartFormat(int fd)
 		DWORD dwMode;
 	} cmd;
 	FALCON_ACK ack;
-	DWORD len;
 	short i, j;
 
 	if (WaitForSingleObject(hMutex, NWWM_TIMEOUT) > WAIT_ABANDONED) {
@@ -1797,8 +1749,7 @@ BOOL FalconStartFormat(int fd)
 			return FALSE;
 		}
 		memset(&ack, 0, sizeof(ack));
-		len = 0;
-		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack), &len)) {
+		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack))) {
 			break;
 		}
 	}
@@ -1830,7 +1781,6 @@ int FalconGetFormatProgress(int fd)
 		DWORD dwProgress;
 	} reply;
 	FALCON_ACK ack;
-	DWORD len;
 	short i, j, k;
 
 	if (WaitForSingleObject(hMutex, NWWM_TIMEOUT) > WAIT_ABANDONED) {
@@ -1856,8 +1806,7 @@ int FalconGetFormatProgress(int fd)
 				return -1;
 			}
 			memset(&ack, 0, sizeof(ack));
-			len = 0;
-			if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack), &len)) {
+			if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack))) {
 				break;
 			}
 		}
@@ -1872,8 +1821,7 @@ int FalconGetFormatProgress(int fd)
 			return -1;
 		}
 		memset(&reply, 0, sizeof(reply));
-		len = 0;
-		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &reply, sizeof(reply), &len)) {
+		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &reply, sizeof(reply))) {
 			break;
 		}
 	}
@@ -1902,7 +1850,6 @@ BOOL FalconGetDeviceInfo(int fd, FALCON_DEVICE_INFO *info)
 		FALCON_DEVICE_INFO info;
 	} reply;
 	FALCON_ACK ack;
-	DWORD len;
 	short i, j, k;
 
 	if (WaitForSingleObject(hMutex, NWWM_TIMEOUT) > WAIT_ABANDONED) {
@@ -1932,8 +1879,7 @@ BOOL FalconGetDeviceInfo(int fd, FALCON_DEVICE_INFO *info)
 				return FALSE;
 			}
 			memset(&ack, 0, sizeof(ack));
-			len = 0;
-			if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack), &len)) {
+			if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack))) {
 				break;
 			}
 		}
@@ -1948,8 +1894,7 @@ BOOL FalconGetDeviceInfo(int fd, FALCON_DEVICE_INFO *info)
 			return FALSE;
 		}
 		memset(&reply, 0, sizeof(reply));
-		len = 0;
-		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &reply, sizeof(reply), &len)) {
+		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &reply, sizeof(reply))) {
 			break;
 		}
 	}
@@ -1985,7 +1930,6 @@ BOOL FalconProtocolVer(int fd, BYTE *version)
 		BYTE version[4];
 	} cmd;
 	FALCON_ACK ack;
-	DWORD len;
 	short i, j;
 
 	memset(&cmd, 0, sizeof(cmd));
@@ -2003,8 +1947,7 @@ BOOL FalconProtocolVer(int fd, BYTE *version)
 			return FALSE;
 		}
 		memset(&ack, 0, sizeof(ack));
-		len = 0;
-		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack), &len)) {
+		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack))) {
 			break;
 		}
 	}
@@ -2035,7 +1978,6 @@ int FalconReadMusicAttlib(int fd, DWORD fno, FALCON_CHECKOUT *track)
 		BYTE apdx[64];
 	} reply;
 	FALCON_ACK ack;
-	DWORD len;
 	short i, j, k;
 
 	if (WaitForSingleObject(hMutex, NWWM_TIMEOUT) > WAIT_ABANDONED) {
@@ -2066,8 +2008,7 @@ int FalconReadMusicAttlib(int fd, DWORD fno, FALCON_CHECKOUT *track)
 				return -1;
 			}
 			memset(&ack, 0, sizeof(ack));
-			len = 0;
-			if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack), &len)) {
+			if (SonyUsbControlRecive(fd, FALCON_REQUEST, &ack, sizeof(ack))) {
 				break;
 			}
 		}
@@ -2087,8 +2028,7 @@ int FalconReadMusicAttlib(int fd, DWORD fno, FALCON_CHECKOUT *track)
 			return ack.dwError;
 		}
 		memset(&reply, 0, sizeof(reply));
-		len = 0;
-		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &reply, sizeof(reply), &len)) {
+		if (SonyUsbControlRecive(fd, FALCON_REQUEST, &reply, sizeof(reply))) {
 			break;
 		}
 	}

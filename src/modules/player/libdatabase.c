@@ -384,9 +384,9 @@ int database_close(void)
 }
 
 /*
- * Runs the statement method ("select", "insert", "update", "delete", "vacuum", "begin" or "commit", in any case) on
- * table, with data (the columns of a SELECT, the values of an INSERT, the assignments of an UPDATE) and where (the
- * condition, or the columns of an INSERT). Returns the number of rows of a SELECT, 0 for the others, -1 on error.
+ * Runs the statement method ("select", "insert", "update", "delete", "vacuum", "begin", "commit" or "rollback", in any
+ * case) on table, with data (the columns of a SELECT, the values of an INSERT, the assignments of an UPDATE) and where
+ * (the condition, or the columns of an INSERT). Returns the number of rows of a SELECT, 0 for the others, -1 on error.
  */
 int database_method(char *table, char *method, char *data, char *where)
 {
@@ -407,7 +407,7 @@ int database_method(char *table, char *method, char *data, char *where)
 		len = strlen(data) + 128;
 	if (method != NULL) {
 		n = strlen(method);
-		if (n > 6)
+		if (n > 8)
 			goto error;
 		len += n;
 	}
@@ -449,6 +449,8 @@ int database_method(char *table, char *method, char *data, char *where)
 		strcpy(sql, "BEGIN");
 	} else if (strcmp("COMMIT", op) == 0) {
 		strcpy(sql, "COMMIT");
+	} else if (strcmp("ROLLBACK", op) == 0) {
+		strcpy(sql, "ROLLBACK");
 	} else {
 		goto error;
 	}

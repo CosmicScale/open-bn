@@ -475,7 +475,6 @@ int StatusControl(int *step, int *mode)
 	int ret;
 	int n, sec, cur, x, prev, i;
 	int second; /* BCD, for the debug trace */
-	int seeked;
 	u_int t;
 
 	ret = 0;
@@ -675,18 +674,11 @@ int StatusControl(int *step, int *mode)
 					if (stats.volume_set == 1) {
 						stats.volume_set = 0;
 					}
-					i++;
-					x = _sceCdPosToInt(stats.toc[i].pos[0], stats.toc[i].pos[1],
-					    stats.toc[i].pos[2], stats.toc[i].pos[3]);
 					stats.now.rel[0] = itob(stats.list[prev]);
-					do {
-						req.command = CDP_STREAM_SEEK;
-						req.lsn = stats.lsn;
-						if (ioctl(stats.fd, PS2CDVDIO_STREAM, &req) < 0) {
-							SetCommandInnerQueue(CDP_TYPE_PLAY, CDP_CMD_STOP, 0);
-							break;
-						}
-					} while (!seeked); /* NOTE: bug: seeked is never set */
+					req.command = CDP_STREAM_SEEK;
+					req.lsn = stats.lsn;
+					if (ioctl(stats.fd, PS2CDVDIO_STREAM, &req) < 0)
+						SetCommandInnerQueue(CDP_TYPE_PLAY, CDP_CMD_STOP, 0);
 					readSUBQ();
 				}
 				stats.list_index = prev;

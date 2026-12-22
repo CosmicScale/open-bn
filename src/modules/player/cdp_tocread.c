@@ -194,8 +194,7 @@ int TocRead(int type)
 			stats.toc[i].length = len;
 			stats.toc[i].rel[1] = itob(len / (CD_SECS * CD_FRAMES));
 			stats.toc[i].rel[2] = itob(len % (CD_SECS * CD_FRAMES) / CD_FRAMES);
-			stats.toc[i].rel[3] =
-			    itob(len % (CD_SECS * CD_FRAMES) % 60); /* NOTE: bug: the frames modulo 60, not CD_FRAMES */
+			stats.toc[i].rel[3] = itob(len % CD_FRAMES);
 		}
 		len = TocLeadOut.pos[1] * (CD_SECS * CD_FRAMES) + TocLeadOut.pos[2] * CD_FRAMES + TocLeadOut.pos[3]
 		    - (btoi(stats.toc[i].pos[1]) * (CD_SECS * CD_FRAMES) + btoi(stats.toc[i].pos[2]) * CD_FRAMES
@@ -204,7 +203,7 @@ int TocRead(int type)
 		stats.toc[i].rel[0] = stats.toc[i].pos[0];
 		stats.toc[i].rel[1] = itob(len / (CD_SECS * CD_FRAMES));
 		stats.toc[i].rel[2] = itob(len % (CD_SECS * CD_FRAMES) / CD_FRAMES);
-		stats.toc[i].rel[3] = itob(len % (CD_SECS * CD_FRAMES) % 60);
+		stats.toc[i].rel[3] = itob(len % CD_FRAMES);
 		if (type == CDP_DISC_PSCDDA || type == CDP_DISC_PS2CDDA) {
 			n = 0;
 			if (stats.toc_count < 2)

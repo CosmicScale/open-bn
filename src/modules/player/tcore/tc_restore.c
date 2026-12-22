@@ -168,17 +168,18 @@ static tc_result_t get_services_from_dir(int *sp_count, char **sp_list, int *svc
 	strcat(path, dir);
 	dp = opendir(path);
 	if (dp != NULL) {
-		/* NOTE: bug: the directory stays open when a registration fails */
 		while ((ent = readdir(dp)) != NULL) {
 			if (get_svc_id_from_fname(ent->d_name, id) != 0) {
 				continue;
 			}
 			result = reg_sp_id(id, sp_count, sp_list);
 			if (result != TC_OK) {
+				closedir(dp);
 				return result;
 			}
 			result = reg_svc_id(id, svc_count, svc_list);
 			if (result != TC_OK) {
+				closedir(dp);
 				return result;
 			}
 		}
@@ -608,8 +609,7 @@ static tc_result_t make_master_and_backup(char *master_path, char *backup_path, 
 
 	result = make_master(master_path, data, size);
 	if (result != TC_OK) {
-		/* NOTE: bug: the path is logged with %d */
-		write_log(TC_LOG_ERR, "%s(): Failed to make master(%d). [%d]", __FUNCTION__, master_path, result);
+		write_log(TC_LOG_ERR, "%s(): Failed to make master(%s). [%d]", __FUNCTION__, master_path, result);
 		return result;
 	}
 	if (stat(master_path, &st) < 0) {
@@ -1164,8 +1164,7 @@ static tc_result_t check_sd_combs(int nsp, char *sp_list, int nsvc, char *svc_li
 	}
 	svc_ids = malloc(nsvc * 3);
 	if (svc_ids == NULL) {
-		/* NOTE: bug: the size logged is not the size allocated */
-		write_log(TC_LOG_ERR, "%s(): Failed to allocate memory(%d).", __FUNCTION__, (nsvc + 3) * 3);
+		write_log(TC_LOG_ERR, "%s(): Failed to allocate memory(%d).", __FUNCTION__, nsvc * 3);
 		result = TC_ERR_OUT_OF_MEM;
 		goto end;
 	}
@@ -1428,13 +1427,13 @@ static tc_result_t get_ekb_vers_from_dir(int *count, char **list, char *root)
 	strcat(path, "ekb");
 	dp = opendir(path);
 	if (dp != NULL) {
-		/* NOTE: bug: the directory stays open when a registration fails */
 		while ((ent = readdir(dp)) != NULL) {
 			if (get_ekb_from_fname(ent->d_name, ver) != 0) {
 				continue;
 			}
 			result = reg_ekb(ver, count, list);
 			if (result != TC_OK) {
+				closedir(dp);
 				return result;
 			}
 		}
@@ -1666,8 +1665,7 @@ static tc_result_t verify_device_sal_file(void)
 	}
 	result = get_master_data(paths[1], &st, &data, &size);
 	if (result != TC_OK && result != TC_ERR_SYSTEM_FILE_NOT_FOUND) {
-		/* NOTE: bug: here and below the path logged is the master's, not the previous master's */
-		write_log(TC_LOG_ERR, "%s(): Failed to get master data(%s). [%d]", __FUNCTION__, paths[0], result);
+		write_log(TC_LOG_ERR, "%s(): Failed to get master data(%s). [%d]", __FUNCTION__, paths[1], result);
 		goto end;
 	}
 	if (result == TC_OK) {
@@ -1675,13 +1673,12 @@ static tc_result_t verify_device_sal_file(void)
 		if (result == TC_OK) {
 			result = make_master_and_backup(paths[0], paths[2], data, size);
 			if (result != TC_OK) {
-				/* NOTE: bug: the result is not passed for the [%d] */
 				write_log(TC_LOG_ERR, "%s(): Failed to make master and backup(%s,%s). [%d]",
-				    __FUNCTION__, paths[0], paths[2]);
+				    __FUNCTION__, paths[0], paths[2], result);
 			}
 			goto end;
 		}
-		write_log(TC_LOG_ERR, "%s(): Failed to verify device.sal(%s). [%d]", __FUNCTION__, paths[0], result);
+		write_log(TC_LOG_ERR, "%s(): Failed to verify device.sal(%s). [%d]", __FUNCTION__, paths[1], result);
 		if (result != TC_ERR_SYSTEM_DATA) {
 			goto end;
 		}
@@ -1698,7 +1695,7 @@ static tc_result_t verify_device_sal_file(void)
 	result = make_master_and_backup(paths[0], paths[2], (u_char *)initial_data, initial_size);
 	if (result != TC_OK) {
 		write_log(TC_LOG_ERR, "%s(): Failed to make master and backup(%s,%s). [%d]", __FUNCTION__, paths[0],
-		    paths[2]);
+		    paths[2], result);
 	}
 
 end:

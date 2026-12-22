@@ -150,6 +150,7 @@ tc_result_t init_import_context(tc_import_context_t *import_context_p)
 	import_context->wm_id = -1;
 	import_context->mqt_path = NULL;
 	import_context->ur_data = NULL;
+	import_context->encode_failed = TC_FALSE;
 	return TC_OK;
 }
 
@@ -239,7 +240,7 @@ end:
 /* Closes the encoder, unless it failed. */
 void fin_import_context_encoder(tc_import_context_t import_context)
 {
-	if (import_context->encode_failed != TC_TRUE) {
+	if (import_context->encode_failed != TC_TRUE && import_context->encoder_id != -1) {
 		tc_error_map(rip_pcm2mqt_fin(import_context->wm_id, import_context->encoder_id), "rip_pcm2mqt_fin()");
 		import_context->wm_id = -1;
 		import_context->encoder_id = -1;
@@ -288,8 +289,10 @@ tc_result_t init_import_context_file(char *mqt_path, tc_import_context_t import_
 
 close_tmp:
 	tc_close(import_context->tmp_fd);
+	import_context->tmp_fd = -1;
 close_mqt:
 	tc_close(import_context->mqt_fd);
+	import_context->mqt_fd = -1;
 end:
 	write_log(TC_LOG_ERR, TC_RESULT_LOG_FORMAT, __FUNCTION__, result, line);
 	return result;
@@ -404,7 +407,7 @@ tc_result_t set_quality2(tc_audio_param_t *audio_param_p, int *quality_p)
 		{ 33000, TC_STEREO_MODE_STEREO_JOINT },
 		{ 47000, TC_STEREO_MODE_STEREO_JOINT },
 		{ 66000, TC_STEREO_MODE_STEREO_JOINT },
-		{ 84000, TC_STEREO_MODE_STEREO_JOINT },
+		{ 94000, TC_STEREO_MODE_STEREO_JOINT },
 		{ 105000, TC_STEREO_MODE_STEREO_DUAL },
 		{ 132000, TC_STEREO_MODE_STEREO_DUAL },
 		{ 146000, TC_STEREO_MODE_STEREO_DUAL },

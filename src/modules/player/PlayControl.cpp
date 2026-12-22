@@ -689,10 +689,8 @@ int CPlayControl::ExecCommand(int argc, void **argv)
 				ARG(5) = times * 100 / total;
 			else
 				ARG(5) = 0;
-			if (ARG(5) > 100) {
+			if (ARG(5) > 100)
 				ARG(5) = 100;
-				((int *)argv[1])--; /* NOTE: bug: moves the address of the track, not the track */
-			}
 			times /= CD_FRAMES;
 			time[1] = times / CD_SECS;
 			time[2] = times % CD_SECS;

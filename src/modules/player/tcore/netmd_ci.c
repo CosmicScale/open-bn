@@ -204,8 +204,7 @@ static tc_result_t netmd_device_init(netmd_ci_data_t *data, int ntracks)
 	memset(data->session_response, 0, sizeof(data->session_response));
 	result = get_and_check_ekb(NETMD_EKB_CAPABILITY, NETMD_EKB_CAPABILITY, ekb, &ekb_size);
 	if (result != TC_OK) {
-		/* NOTE: bug: no function name for the %s, the result takes its place */
-		write_log(TC_LOG_ERR, "%s() get_and_check_ekb() tc_result_t = %d", result);
+		write_log(TC_LOG_ERR, "%s() get_and_check_ekb() tc_result_t = %d", __FUNCTION__, result);
 		goto error;
 	}
 	result = tc_error_map(lcm_netmd_checkin_begin(data->session, &data->session_size, data->unk_11204,
@@ -269,8 +268,7 @@ static tc_result_t netmd_ci_init(vmc_ci_track_t *track, netmd_ci_data_t *data)
 	}
 	result = tc_error_map(lcm_vmc_generate_cid(&data->drm_data, data->cid, 20), "lcm_vmc_generate_cid()");
 	if (result != TC_OK) {
-		/* NOTE: bug: no function name for the %s */
-		write_log(TC_LOG_ERR, "%s() lcm_vmc_generate_cid()");
+		write_log(TC_LOG_ERR, "%s() lcm_vmc_generate_cid()", __FUNCTION__);
 		goto fin;
 	}
 	memcpy(data->cont, "\x01\x0f\x50\x00\x00\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01", 16);

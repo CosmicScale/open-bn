@@ -174,7 +174,7 @@ mqt_ret_t mqtGetEKBAtom(MqtEKBAtom *atom, u_int8_t **buf_p)
 	p += len;
 	atom->NumberOfSigEnt = MQT_GET_UINT32(p);
 	p += 4;
-	atom->SigEntList = malloc(atom->NumberOfSigEnt * sizeof(EKBSigEnt));
+	atom->SigEntList = calloc(atom->NumberOfSigEnt, sizeof(EKBSigEnt));
 	if (atom->SigEntList == NULL) {
 		return MQT_RET_MALLOC_FAILED;
 	}
@@ -218,7 +218,7 @@ mqt_ret_t mqtGetAttributeAtom(MqtAttributeAtom *atom, u_int8_t **buf_p)
 		q += size;
 		atom->NumberOfEntries++;
 	}
-	atom->AttrList = malloc(atom->NumberOfEntries * sizeof(MqtAttrEnt));
+	atom->AttrList = calloc(atom->NumberOfEntries, sizeof(MqtAttrEnt));
 	if (atom->AttrList == NULL) {
 		return MQT_RET_MALLOC_FAILED;
 	}
@@ -261,8 +261,6 @@ void mqtFreeAttributeAtom(MqtAttributeAtom *atom)
 			for (i = 0; i < atom->NumberOfEntries; i++) {
 				if (atom->AttrList[i].turl.type == MQT_ATTR_TYPE_RURL) {
 					free(atom->AttrList[i].turl.url);
-					/* NOTE: bug: the getter allocates the URL of every URL entry, only the first is freed. */
-					break;
 				}
 			}
 		}
@@ -287,7 +285,7 @@ mqt_ret_t mqtGetCertAtom(MqtCertAtom *atom, u_int8_t **buf_p)
 	p += 3;
 	atom->NumberOfEntries = MQT_GET_UINT32(p);
 	p += 4;
-	atom->MqtEntityCertList = malloc(atom->NumberOfEntries * sizeof(MqtEntityCert));
+	atom->MqtEntityCertList = calloc(atom->NumberOfEntries, sizeof(MqtEntityCert));
 	if (atom->MqtEntityCertList == NULL) {
 		return MQT_RET_MALLOC_FAILED;
 	}
@@ -299,7 +297,7 @@ mqt_ret_t mqtGetCertAtom(MqtCertAtom *atom, u_int8_t **buf_p)
 		p += 8;
 		ent->NumberOfEntries = MQT_GET_UINT32(p);
 		p += 4;
-		ent->MqtCertEntList = malloc(ent->NumberOfEntries * sizeof(MqtCertEnt));
+		ent->MqtCertEntList = calloc(ent->NumberOfEntries, sizeof(MqtCertEnt));
 		if (ent->MqtCertEntList == NULL) {
 			return MQT_RET_MALLOC_FAILED;
 		}
@@ -340,7 +338,7 @@ mqt_ret_t mqtGetSigAtom(MqtSigAtom *atom, u_int8_t **buf_p)
 	p += 3;
 	atom->NumberOfEntries = MQT_GET_UINT32(p);
 	p += 4;
-	atom->MqtEntitySigList = malloc(atom->NumberOfEntries * sizeof(MqtEntitySig));
+	atom->MqtEntitySigList = calloc(atom->NumberOfEntries, sizeof(MqtEntitySig));
 	if (atom->MqtEntitySigList == NULL) {
 		return MQT_RET_MALLOC_FAILED;
 	}
@@ -352,7 +350,7 @@ mqt_ret_t mqtGetSigAtom(MqtSigAtom *atom, u_int8_t **buf_p)
 		p += 8;
 		ent->NumberOfEntries = MQT_GET_UINT32(p);
 		p += 4;
-		ent->MqtSigEntList = malloc(ent->NumberOfEntries * sizeof(MqtSigEnt));
+		ent->MqtSigEntList = calloc(ent->NumberOfEntries, sizeof(MqtSigEnt));
 		if (ent->MqtSigEntList == NULL) {
 			return MQT_RET_MALLOC_FAILED;
 		}
@@ -443,7 +441,7 @@ mqt_ret_t mqtGetDecompParamsAtom(MqtDecompParamsAtom *atom, u_int8_t **buf_p, u_
 	mqtGetAudioFormatAtom(&atom->frma, buf_p);
 	mqtGetStreamDescAtom(&atom->strd, buf_p);
 	if (data_format == MQT_TYPE_DRMA) {
-		atom->sinf = malloc(sizeof(MqtSecInfoDescAtom));
+		atom->sinf = calloc(1, sizeof(MqtSecInfoDescAtom));
 		if (atom->sinf == NULL) {
 			return MQT_RET_MALLOC_FAILED;
 		}
@@ -564,8 +562,7 @@ void mqtPrintEKBAtom(MqtEKBAtom *atom)
 		printf("\t EntrySize:%d\n", atom->SigEntList[i].EntrySize);
 		printf("\t AlgoID:%d\n", atom->SigEntList[i].AlgoID);
 		printf("\t SigData:");
-		/* NOTE: bug: EntrySize counts the two fields before the signature, so the dump runs 8 bytes past it. */
-		bytendump(atom->SigEntList[i].SigData, atom->SigEntList[i].EntrySize);
+		bytendump(atom->SigEntList[i].SigData, atom->SigEntList[i].EntrySize - 8);
 		printf("\n");
 	}
 }
@@ -729,8 +726,7 @@ void mqtFreeSecInfoDescAtom(MqtSecInfoDescAtom *atom)
 				cert_ent = &cert->MqtEntityCertList[i];
 				if (cert_ent->MqtCertEntList != NULL) {
 					for (j = 0; j < cert_ent->NumberOfEntries; j++) {
-						/* NOTE: bug: the entity's index, not the entry's: the i-th entry is freed every time. */
-						free(cert_ent->MqtCertEntList[i].data);
+						free(cert_ent->MqtCertEntList[j].data);
 					}
 					free(cert_ent->MqtCertEntList);
 				}

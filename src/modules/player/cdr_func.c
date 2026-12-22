@@ -19,8 +19,15 @@
 /* The bytes of a second of CD audio: 44.1 kHz, 16-bit stereo. */
 #define CDRIP_BYTES_PER_SEC (CD_FRAMES * CD_FRAMESIZE_RAW)
 
+#define CDRIP_BLOCK 32 /* the frames read at a time, as many as cdrip.buf holds */
+#define CDRIP_SPEED_FAST 20
+#define CDRIP_SPEED_SLOW 2
+#define CDRIP_TRIES 4 /* the first one at full speed, the others slow */
+
+/* An audio track before a data track ends with frames in the format of the data, which cannot be read as audio. */
+#define CDRIP_DATA_PREGAP (3 * CD_FRAMES)
+
 CDRIP cdrip;
-static pthread_t cdripping;
 
 /* The handler of SIGTERM: asks the ripping to stop. */
 int sighandle(int sig)
@@ -62,9 +69,9 @@ static int CdStop(void)
 	if (cdrip.fd < 0) {
 		return -1;
 	}
-	if (ioctl(cdrip.fd, CDROM_SELECT_SPEED, 2) >= 0) {
+	if (ioctl(cdrip.fd, CDROM_SELECT_SPEED, CDRIP_SPEED_SLOW) >= 0) {
 		cdrip.ra.addr.lba = cdrip.lba[0];
-		cdrip.ra.nframes = 32;
+		cdrip.ra.nframes = CDRIP_BLOCK;
 		ioctl(cdrip.fd, CDROMREADAUDIO, &cdrip.ra);
 	}
 	close(cdrip.fd);
@@ -72,395 +79,335 @@ static int CdStop(void)
 	return 0;
 }
 
-/*
- * The ripping thread: rips the audio tracks to cdrip.dir and adds them to the jukebox. arg is nonzero when the HDD
- * player plays the tracks while they are ripped.
- */
-int CdRippingThread(void *arg)
+/* Reads cdrip.ra, again at low speed when it fails. Returns 0, or -1 when it cannot be read or on a cancel. */
+static int ReadBlock(int tries)
 {
-	static int iPcmFd = -1;
-	static int iTrkCount;
-	static int iEntryCount;
-	static int start;
-	static int end;
-	static int r;
-	static int retry = 1;
-	static int err = 0;
-	static int iTotalSector;
-	static int iRipSector;
-	static int retcode;
-	char num[5];
-	char discid[9];
-	int date[6];
+	int i;
+
+	for (i = 0; i < tries && !cdrip.cancel; i++) {
+		if (ioctl(cdrip.fd, CDROMREADAUDIO, &cdrip.ra) == 0)
+			return 0;
+		printf("CDROMREADAUDIO error SECTOR = %d LENGTH = %d (try %d)\n", cdrip.ra.addr.lba, cdrip.ra.nframes,
+		    i + 1);
+		ioctl(cdrip.fd, CDROM_SELECT_SPEED, CDRIP_SPEED_SLOW);
+	}
+	return -1;
+}
+
+/*
+ * Rips the audio track n (from 0) to its PCM file. done and total are the frames ripped before it and those of all the
+ * audio tracks. Returns the bytes of the file, or -1.
+ */
+static int RipTrack(int n, int done, int total)
+{
+	int start = cdrip.lba[n];
+	int end = cdrip.lba[n + 1];
+	int before_data = (stats.disc_type == CDP_DISC_PSCDDA || stats.disc_type == CDP_DISC_PS2CDDA)
+	    && (cdrip.toc[n + 1].cdte_ctrl & CDROM_DATA_TRACK);
+	int last = 0; /* the block being read is the last with audio */
+	int lba, frames, bytes, fd;
+
+	sprintf(cdrip.path, "%s/track%02d.pcm", cdrip.dir, n + 1);
+	fd = open(cdrip.path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+	if (fd < 0) {
+		printf("file create error:%s\n", cdrip.path);
+		return -1;
+	}
+	ioctl(cdrip.fd, CDROM_SELECT_SPEED, CDRIP_SPEED_FAST);
+	for (lba = start; lba < end && !last; lba += frames) {
+		int pregap = before_data && lba >= end - CDRIP_DATA_PREGAP;
+
+		frames = end - lba < CDRIP_BLOCK ? end - lba : CDRIP_BLOCK;
+		cdrip.ra.addr.lba = lba;
+		cdrip.ra.nframes = frames;
+		while (ReadBlock(pregap ? 1 : CDRIP_TRIES) != 0) {
+			if (!pregap || cdrip.cancel)
+				goto error;
+			/* The audio ends inside the block: look for its last frame. */
+			last = 1;
+			cdrip.ra.nframes = --frames;
+			if (frames == 0)
+				break;
+		}
+		bytes = frames * CD_FRAMESIZE_RAW;
+		if (write(fd, cdrip.buf, bytes) != bytes)
+			goto error;
+		cdrip.track = (lba + frames - start) * 100 / (end - start);
+		cdrip.progress = (u_int)((done + lba + frames - start) * 90) / total;
+	}
+	close(fd);
+	return (lba - start) * CD_FRAMESIZE_RAW;
+
+error:
+	close(fd);
+	return -1;
+}
+
+/* Writes the file that keeps the space of the compressed track n (from 0), a tenth of the size of the PCM file. */
+static int WriteDummy(int n, int size)
+{
+	int rest, len, fd;
+
+	sprintf(cdrip.path, "%s/dummy%02d.mqt", cdrip.dir, n + 1);
+	fd = open(cdrip.path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+	if (fd < 0)
+		return -1;
+	for (rest = size / 10; rest > 0; rest -= len) {
+		len = rest < (int)sizeof(cdrip.buf) ? rest : (int)sizeof(cdrip.buf);
+		if (write(fd, cdrip.buf, len) != len) {
+			close(fd);
+			return -1;
+		}
+	}
+	close(fd);
+	return 0;
+}
+
+/* Writes the file with the quality the tracks are to be compressed with. */
+static int WriteBitrate(void)
+{
+	int fd, ret;
+
+	sprintf(cdrip.path, "%s/%s", cdrip.dir, "bitrate");
+	fd = open(cdrip.path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+	if (fd < 0)
+		return -1;
+	flock(fd, LOCK_EX);
+	ret = write(fd, &gHdpCommon.quality, 4);
+	flock(fd, LOCK_UN);
+	close(fd);
+	return ret == 4 ? 0 : -1;
+}
+
+/* Puts in text the playing time of size bytes of PCM, as HH:MM:SS. */
+static void FormatLength(char *text, u_int size)
+{
+	u_int t = size / CDRIP_BYTES_PER_SEC;
+
+	sprintf(text, "%02d:%02d:%02d", t / 3600, t % 3600 / 60, t % 60);
+}
+
+/* Adds the tracks, whose files have the sizes size (0 for a data track), and the album to the jukebox. */
+static int AddAlbum(const int *size, int count)
+{
 	char sql[2048];
 	char name[256];
-	char dummy[1024];
-	int tracks, total;
-	u_int size, rest, len, t, sec;
-	int h, m, s, n, i;
-	int ret, ofs, bytes, frames;
+	char importdate[32];
+	char length[32];
+	char discid[9];
+	int date[6];
+	int album_no = 0;
+	int tracks = 0;
+	int total = 0;
+	int i;
 	char *p;
 
-	i = 0;
-	while (i < 20) {
-		if (stats.thread_state != CDP_STATE_STOP) {
-			usleep(500000);
-			i++;
-		} else {
-			break;
-		}
-	}
-	if (i >= 20) {
-		retcode = -1;
-		goto out;
-	}
-	cdrip.fd = open("/dev/ps2cdvd", O_RDONLY);
-	if (cdrip.fd < 0) {
-		retcode = -1;
-		goto out;
-	}
-	if (cdrip.status != 1) {
-		CdStop();
-		retcode = -254;
-		goto out;
-	}
-	if (cdrip.cancel) {
-		cdrip.status = 0;
-		CdStop();
-		retcode = -255;
-		goto out;
-	}
-	if (GetTOC_LBA(&cdrip.tochdr, cdrip.toc) != 0) {
-		CdStop();
-		retcode = -1;
-		goto out;
-	}
-	if (cdrip.cancel) {
-		cdrip.status = 0;
-		CdStop();
-		retcode = -255;
-		goto out;
-	}
-	err = ioctl(cdrip.fd, CDROM_SELECT_SPEED, 20);
-	iEntryCount = 0;
-	for (iTrkCount = cdrip.tochdr.cdth_trk0; iTrkCount <= cdrip.tochdr.cdth_trk1 + 1; iTrkCount++) {
-		cdrip.lba[iEntryCount] = cdrip.toc[iEntryCount].cdte_addr.lba;
-		iEntryCount++;
-	}
-	if (cdrip.status == 1) {
-		cdrip.status = 2;
-	}
-	iEntryCount = 0;
-	iTotalSector = 0;
-	for (iTrkCount = cdrip.tochdr.cdth_trk0; iTrkCount <= cdrip.tochdr.cdth_trk1; iTrkCount++) {
-		if (!(cdrip.toc[iEntryCount].cdte_ctrl & CDROM_DATA_TRACK)) {
-			iTotalSector += cdrip.lba[iEntryCount + 1] - cdrip.lba[iEntryCount];
-		}
-		iEntryCount++;
-	}
-	if (iTotalSector == 0) {
-		cdrip.status = 0;
-		if (cdrip.fd > 0) {
-			CdStop();
-		}
-		retcode = -255;
-		goto out;
-	}
-	cdrip.ra.addr_format = CDROM_LBA;
-	cdrip.ra.buf = cdrip.buf;
-	iEntryCount = 0;
-	iRipSector = 0;
-	cdrip.progress = 0;
-	for (iTrkCount = cdrip.tochdr.cdth_trk0; iTrkCount <= cdrip.tochdr.cdth_trk1; iTrkCount++) {
-		if (cdrip.cancel) {
-			cdrip.status = 0;
-			if (cdrip.fd > 0) {
-				CdStop();
-			}
-			if (iPcmFd > 0) {
-				close(iPcmFd);
-				iPcmFd = -1;
-			}
-			retcode = -255;
-			goto out;
-		}
-		if (cdrip.toc[iEntryCount].cdte_ctrl & CDROM_DATA_TRACK) {
-			iEntryCount++;
-			continue;
-		}
-		start = cdrip.lba[iEntryCount];
-		end = cdrip.lba[iEntryCount + 1];
-		sprintf(cdrip.path, "%s/track%02d.pcm", cdrip.dir, iEntryCount + 1);
-		iPcmFd = open(cdrip.path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-		if (iPcmFd < 0) {
-			printf("file create error:%s\n", cdrip.path);
-			retcode = -255;
-			goto out;
-		}
-		cdrip.ra.addr.lba = start;
-		cdrip.ra.nframes = (end - start) % 32;
-		n = cdrip.ra.nframes;
-		ofs = 0;
-		while (cdrip.ra.addr.lba < end) {
-			ret = -255;
-read:
-			if (cdrip.cancel) {
-				cdrip.status = 0;
-				if (cdrip.fd > 0) {
-					CdStop();
-				}
-				if (iPcmFd > 0) {
-					close(iPcmFd);
-					iPcmFd = -1;
-				}
-				retcode = ret;
-				goto out;
-			}
-			for (r = 0; r < retry; r++) {
-				err = ioctl(cdrip.fd, CDROMREADAUDIO, &cdrip.ra);
-				if (err == 0) {
-					break;
-				}
-				if (cdrip.cancel) {
-					cdrip.status = 0;
-					CdStop();
-					retcode = -255;
-					goto out;
-				}
-				ioctl(cdrip.fd, CDROM_SELECT_SPEED, 2);
-				printf("CDROMREADAUDIO error:%d(retry=%d)\n", err, r);
-			}
-			if (err == 0) {
-				bytes = n * CD_FRAMESIZE_RAW;
-				if (write(iPcmFd, cdrip.buf + ofs * CD_FRAMESIZE_RAW, bytes) != bytes) {
-					cdrip.status = 0;
-					CdStop();
-					retcode = -255;
-					goto out;
-				}
-				frames = cdrip.ra.nframes;
-				cdrip.ra.addr.lba += frames;
-			} else {
-				printf("CDROMREADAUDIO error SECTOR = %d LENGTH = %d\n", cdrip.ra.addr.lba,
-				    cdrip.ra.nframes);
-				if ((stats.disc_type == CDP_DISC_PSCDDA || stats.disc_type == CDP_DISC_PS2CDDA)
-				    && (cdrip.toc[iEntryCount + 1].cdte_ctrl & CDROM_DATA_TRACK)) {
-					if (--cdrip.ra.nframes > 0) {
-						goto read;
-					}
-					break;
-				}
-				retcode = ret;
-				goto out;
-			}
-			iRipSector += cdrip.ra.nframes;
-			cdrip.ra.nframes = 32;
-			n = 32;
-			cdrip.track = (cdrip.ra.addr.lba - start) * 100 / (end - start);
-			cdrip.progress = (u_int)(iRipSector * 90) / iTotalSector;
-		}
-		close(iPcmFd);
-		iPcmFd = -1;
-		iEntryCount++;
-		if (arg && iTrkCount == cdrip.tochdr.cdth_trk0) {
-			hdpSetPlayCommand(HDP_CMD_COMPRESS_ALL, 0);
-		}
-	}
-	if (cdrip.fd > 0) {
-		CdStop();
-	}
-	cdrip.progress = 92;
-	if (arg) {
-		sprintf(cdrip.path, "%s/%s", cdrip.dir, "terminate");
-		iPcmFd = open(cdrip.path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-		close(iPcmFd);
-	}
-	sprintf(cdrip.path, "%s/%s", cdrip.dir, "bitrate");
-	iPcmFd = open(cdrip.path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-	flock(iPcmFd, LOCK_EX);
-	total = 0;
-	write(iPcmFd, &gHdpCommon.quality, 4);
-	flock(iPcmFd, LOCK_UN);
-	close(iPcmFd);
-	iEntryCount = 0;
-	p = rindex(cdrip.dir, '/') + 1;
-	bzero(num, sizeof(num));
-	strncpy(num, p, 4);
-	date[0] = atoi(num);
-	bzero(num, sizeof(num));
-	strncpy(num, p + 4, 2);
-	date[1] = atoi(num);
-	bzero(num, sizeof(num));
-	strncpy(num, p + 6, 2);
-	date[2] = atoi(num);
-	bzero(num, sizeof(num));
-	strncpy(num, p + 8, 2);
-	date[3] = atoi(num);
-	bzero(num, sizeof(num));
-	strncpy(num, p + 10, 2);
-	date[4] = atoi(num);
-	bzero(num, sizeof(num));
-	strncpy(num, p + 12, 2);
-	date[5] = atoi(num);
-	database_method("scei_jukebox", "BEGIN", 0, 0);
-	for (iTrkCount = 1; iTrkCount < 1000; iTrkCount++) {
-		bzero(name, sizeof(name));
-		sprintf(name, "%s%d", GetMusicText(MUSIC_TEXT_ALBUM), iTrkCount);
-		sprintf(sql, "format = -1 AND albumname = '%s'", name);
-		r = database_method("scei_jukebox", "SELECT", "albumname", sql);
-		if (r == 0) {
-			break;
-		}
-	}
-	r = database_method("scei_jukebox", "SELECT", "album_no", "format = -1 ORDER BY album_no DESC");
-	if (r > 0) {
-		database_getvalue(sql, 16, 0, 0);
-		r = atoi(sql);
-	}
-	cdrip.progress = 95;
-	tracks = 0;
-	for (iTrkCount = cdrip.tochdr.cdth_trk0; iTrkCount <= cdrip.tochdr.cdth_trk1; iTrkCount++) {
-		if (cdrip.toc[iEntryCount].cdte_ctrl & CDROM_DATA_TRACK) {
-			iEntryCount++;
-			continue;
-		}
-		tracks++;
-		sprintf(cdrip.path, "%s/track%02d.pcm", cdrip.dir, iEntryCount + 1);
-		iPcmFd = open(cdrip.path, O_RDONLY, 0666);
-		size = lseek(iPcmFd, 0, SEEK_END);
-		total += size;
-		close(iPcmFd);
-		if (!arg) {
-			sprintf(dummy, "%s/dummy%02d.mqt", cdrip.dir, iEntryCount + 1);
-			iPcmFd = open(dummy, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-			if (iPcmFd) {
-				for (rest = size / 10; (int)rest > 0; rest -= len) {
-					len = rest < sizeof(cdrip.buf) ? rest : sizeof(cdrip.buf);
-					if (write(iPcmFd, cdrip.buf, len) != len) {
-						retcode = -255;
-						goto out;
-					}
-				}
-				close(iPcmFd);
-			}
-		}
-		iPcmFd = -1;
-		t = size / CDRIP_BYTES_PER_SEC;
-		h = t / 3600;
-		m = (t - h * 3600) / 60;
-		s = t - m * 60 - h * 3600;
-		/* songname2 and artistname2 (Shift-JIS) stay empty: the names are converted when they are needed */
-		sprintf(sql,
-		    "'%s', '%s%d', '%s', '%04d-%02d-%02d %02d:%02d:%02d', '%d', '%d', '%02d:%02d:%02d', '0', '%s', "
-		    "'/opt0/bn/openmg/ripping.tur', '', '', ''",
-		    name, GetMusicText(MUSIC_TEXT_TRACK), iEntryCount + 1, cdrip.path, date[0], date[1], date[2],
-		    date[3], date[4], date[5], iEntryCount + 1, size, h, m, s, GetMusicText(MUSIC_TEXT_UNKNOWN));
-		database_method("scei_jukebox", "INSERT", sql,
-		    "albumname, songname, url, importdate, trackno, datasize, length, format, artistname, "
-		    "usagerule, albumname2, songname2, artistname2");
-		iEntryCount++;
-	}
-	sec = (u_int)total / CDRIP_BYTES_PER_SEC;
-	h = (int)sec / 3600;
-	m = (sec - h * 3600) / 60;
-	s = sec - m * 60 - h * 3600;
-	cdrip.progress = 98;
+	/* The folder is .../disc id/YYYYMMDDhhmmss. */
 	p = rindex(cdrip.dir, '/');
-	p = rindex(p - 1, '/') + 1;
+	bzero(date, sizeof(date));
+	sscanf(p + 1, "%4d%2d%2d%2d%2d%2d", &date[0], &date[1], &date[2], &date[3], &date[4], &date[5]);
+	sprintf(importdate, "%04d-%02d-%02d %02d:%02d:%02d", date[0], date[1], date[2], date[3], date[4], date[5]);
+	while (p > cdrip.dir && p[-1] != '/')
+		p--;
 	bzero(discid, sizeof(discid));
 	strncpy(discid, p, 8);
-	sprintf(sql,
-	    "'%s', '%s', '%04d-%02d-%02d %02d:%02d:%02d', '%s', '%d', '%02d:%02d:%02d', '-1', '%d', '%d', '%s', '', ''",
-	    name, discid, date[0], date[1], date[2], date[3], date[4], date[5], cdrip.dir, tracks, h, m, s, r + 1,
-	    total, GetMusicText(MUSIC_TEXT_UNKNOWN));
-	database_method("scei_jukebox", "INSERT", sql,
-	    "albumname, discid, importdate, url, trackno, length, format, album_no, datasize, artistname, "
-	    "albumname2, artistname2");
-	database_method("scei_jukebox", "COMMIT", 0, 0);
-	if (cdrip.cancel == 0) {
-		cdrip.status = 0;
-		cdrip.progress = 100;
-		return 0;
+
+	if (database_method("scei_jukebox", "BEGIN", 0, 0) != 0)
+		goto error;
+	for (i = 1; i < 1000; i++) {
+		sprintf(name, "%s%d", GetMusicText(MUSIC_TEXT_ALBUM), i);
+		sprintf(sql, "format = -1 AND albumname = '%s'", name);
+		if (database_method("scei_jukebox", "SELECT", "albumname", sql) == 0)
+			break;
 	}
-	sprintf(sql, "album_no = %d\n", r + 1);
-	database_method("scei_jukebox", "DELETE", 0, sql);
-	cdrip.status = 0;
-	retcode = -255;
-out:
-	if (iPcmFd != -1) {
-		close(iPcmFd);
+	if (database_method("scei_jukebox", "SELECT", "album_no", "format = -1 ORDER BY album_no DESC") > 0) {
+		database_getvalue(sql, 16, 0, 0);
+		album_no = atoi(sql);
 	}
-	CdStop();
-	for (iTrkCount = cdrip.tochdr.cdth_trk0; iTrkCount <= cdrip.tochdr.cdth_trk1; iTrkCount++) {
-		sprintf(cdrip.path, "%s/track%02d.pcm", cdrip.dir, iTrkCount);
+	cdrip.progress = 95;
+	for (i = 0; i < count; i++) {
+		if (size[i] == 0)
+			continue;
+		tracks++;
+		total += size[i];
+		FormatLength(length, size[i]);
+		/* songname2 and artistname2 (Shift-JIS) stay empty: the names are converted when they are needed */
+		sprintf(sql,
+		    "'%s', '%s%d', '%s/track%02d.pcm', '%s', '%d', '%d', '%s', '0', '%s', "
+		    "'/opt0/bn/openmg/ripping.tur', '', '', ''",
+		    name, GetMusicText(MUSIC_TEXT_TRACK), i + 1, cdrip.dir, i + 1, importdate, i + 1, size[i], length,
+		    GetMusicText(MUSIC_TEXT_UNKNOWN));
+		if (database_method("scei_jukebox", "INSERT", sql,
+		        "albumname, songname, url, importdate, trackno, datasize, length, format, artistname, "
+		        "usagerule, albumname2, songname2, artistname2")
+		    != 0)
+			goto error;
+	}
+	cdrip.progress = 98;
+	FormatLength(length, total);
+	sprintf(sql, "'%s', '%s', '%s', '%s', '%d', '%s', '-1', '%d', '%d', '%s', '', ''", name, discid, importdate,
+	    cdrip.dir, tracks, length, album_no + 1, total, GetMusicText(MUSIC_TEXT_UNKNOWN));
+	if (database_method("scei_jukebox", "INSERT", sql,
+	        "albumname, discid, importdate, url, trackno, length, format, album_no, datasize, artistname, "
+	        "albumname2, artistname2")
+	    != 0)
+		goto error;
+	if (database_method("scei_jukebox", "COMMIT", 0, 0) != 0)
+		goto error;
+	if (cdrip.cancel) {
+		sprintf(sql, "url LIKE '%s%%'", cdrip.dir);
+		database_method("scei_jukebox", "DELETE", 0, sql);
+		return -1;
+	}
+	return 0;
+
+error:
+	database_method("scei_jukebox", "ROLLBACK", 0, 0);
+	return -1;
+}
+
+/* Deletes the folder of the album with its files, and the folder of the disc when it holds no other album. */
+static void RemoveFiles(void)
+{
+	int i;
+
+	for (i = 1; i < 100; i++) {
+		sprintf(cdrip.path, "%s/track%02d.pcm", cdrip.dir, i);
 		unlink(cdrip.path);
-		sprintf(cdrip.path, "%s/dummy%02d.mqt", cdrip.dir, iTrkCount);
+		sprintf(cdrip.path, "%s/dummy%02d.mqt", cdrip.dir, i);
 		unlink(cdrip.path);
 	}
 	sprintf(cdrip.path, "%s/%s", cdrip.dir, "terminate");
 	unlink(cdrip.path);
+	sprintf(cdrip.path, "%s/%s", cdrip.dir, "bitrate");
+	unlink(cdrip.path);
 	rmdir(cdrip.dir);
-	cdrip.status = -1;
-	return retcode;
+	strcpy(cdrip.path, cdrip.dir);
+	*rindex(cdrip.path, '/') = 0;
+	rmdir(cdrip.path);
 }
 
-/* Set while a ripping started by CdRippingStart has not been reported finished. */
-static int cdripstart = 0;
+/* Rips the audio tracks to cdrip.dir and adds them to the jukebox; play as in CdRippingStart. Returns 0, or -1. */
+static int RipDisc(int play)
+{
+	int size[100];
+	int count, total, done;
+	int i, fd;
+
+	/* Wait for the CD player to stop. */
+	for (i = 0; stats.thread_state != CDP_STATE_STOP; i++) {
+		if (i >= 20 || cdrip.cancel)
+			return -1;
+		usleep(500000);
+	}
+	cdrip.fd = open("/dev/ps2cdvd", O_RDONLY);
+	if (cdrip.fd < 0 || GetTOC_LBA(&cdrip.tochdr, cdrip.toc) != 0)
+		return -1;
+	count = cdrip.tochdr.cdth_trk1 - cdrip.tochdr.cdth_trk0 + 1;
+	for (i = 0; i <= count; i++)
+		cdrip.lba[i] = cdrip.toc[i].cdte_addr.lba;
+	cdrip.status = 2;
+	total = 0;
+	for (i = 0; i < count; i++) {
+		if (!(cdrip.toc[i].cdte_ctrl & CDROM_DATA_TRACK))
+			total += cdrip.lba[i + 1] - cdrip.lba[i];
+	}
+	if (total == 0)
+		return -1;
+	cdrip.ra.addr_format = CDROM_LBA;
+	cdrip.ra.buf = cdrip.buf;
+	done = 0;
+	for (i = 0; i < count; i++) {
+		size[i] = 0;
+		if (cdrip.toc[i].cdte_ctrl & CDROM_DATA_TRACK)
+			continue;
+		size[i] = RipTrack(i, done, total);
+		if (size[i] < 0)
+			return -1;
+		done += cdrip.lba[i + 1] - cdrip.lba[i];
+		if (play && i == 0)
+			hdpSetPlayCommand(HDP_CMD_COMPRESS_ALL, 0);
+	}
+	CdStop();
+	cdrip.progress = 92;
+	if (play) {
+		sprintf(cdrip.path, "%s/%s", cdrip.dir, "terminate");
+		fd = open(cdrip.path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+		if (fd >= 0)
+			close(fd);
+	}
+	if (WriteBitrate() != 0)
+		return -1;
+	for (i = 0; i < count && !play; i++) {
+		if (cdrip.cancel || (size[i] != 0 && WriteDummy(i, size[i]) != 0))
+			return -1;
+	}
+	return AddAlbum(size, count);
+}
+
+/* The ripping thread. The state is set last: it is what CdRippingCancel waits for. */
+static void *CdRippingThread(void *arg)
+{
+	if (RipDisc((int)arg) == 0) {
+		cdrip.progress = 100;
+		cdrip.status = 0;
+	} else {
+		CdStop();
+		RemoveFiles();
+		cdrip.status = -1;
+	}
+	return NULL;
+}
 
 /*
  * Starts ripping the CD to the folder dir. play is nonzero when the HDD player plays the folder while it is ripped.
- * Returns -1 when a ripping is already running.
+ * Returns -1 when a ripping is already running or the thread cannot start.
  */
 int CdRippingStart(int mode, char *dir, int play)
 {
+	pthread_t thread;
+
 	if (cdrip.status == 1 || cdrip.status == 2) {
 		return -1;
 	}
+	cdrip.fd = -1;
 	cdrip.mode = mode;
 	cdrip.status = 1;
 	cdrip.track = 0;
 	cdrip.progress = 0;
 	cdrip.cancel = 0;
 	strcpy(cdrip.dir, dir);
-	cdripstart = 1;
 	if (play) {
 		strcpy(gHdpCommon.url, dir);
 	}
 	signal(SIGTERM, (void (*)(int))sighandle);
 	LoadMusicTexts(0);
-	return pthread_create(&cdripping, NULL, (void *(*)(void *))CdRippingThread, (void *)play);
+	if (pthread_create(&thread, NULL, CdRippingThread, (void *)play) != 0) {
+		RemoveFiles();
+		cdrip.status = -1;
+		return -1;
+	}
+	pthread_detach(thread);
+	return 0;
 }
 
-/* Returns the state of the ripping; joins the thread once it has finished. */
+/* Returns the state of the ripping. */
 void CdRippingGetStat(int *status, int *track, int *progress)
 {
-	void *ret;
-
 	*status = cdrip.status;
 	*track = cdrip.track;
 	*progress = cdrip.progress;
-	if (cdrip.progress == 100 && cdripstart) {
-		cdripstart = 0;
-		pthread_join(cdripping, &ret);
-	}
 }
 
-/* Cancels the ripping and waits for the thread to end. */
+/* Cancels the ripping and waits for its end. Returns -1 when none is running. */
 int CdRippingCancel(void)
 {
-	void *ret;
-
-	if (cdrip.status == 0) {
+	if (cdrip.status != 1 && cdrip.status != 2) {
 		return -1;
 	}
+	cdrip.cancel = 1;
 	do {
-		if (cdrip.cancel == 0) {
-			cdrip.cancel = 1;
-		}
 		usleep(10000);
-	} while (cdrip.status != 0 && cdrip.status != -1);
-	cdrip.cancel = 0;
-	pthread_join(cdripping, &ret);
-	cdripstart = 0;
+	} while (cdrip.status == 1 || cdrip.status == 2);
 	return 0;
 }

@@ -21,10 +21,9 @@ int SonyUsbOpen(char *device, int *fd);
 int SonyUsbClose(int fd);
 int SonyUsbEnumerateDevices(void);
 int SonyUsbGetDeviceName(int index, int *device);
-BOOL SonyUsbControlSend(int fd, DWORD request, void *data, DWORD length);
-/* NOTE: bug: sonyusb.c has no fifth argument, so *received is never written. */
-BOOL SonyUsbControlRecive(int fd, DWORD request, void *data, DWORD length, DWORD *received);
-BOOL SonyUsbDataSend(int fd, BYTE *data, DWORD size);
+BOOL SonyUsbControlSend(int fd, BYTE request, void *data, WORD length);
+BOOL SonyUsbControlRecive(int fd, BYTE request, void *data, WORD length);
+BOOL SonyUsbDataSend(int fd, BYTE *data, int size);
 
 #ifdef __cplusplus
 }

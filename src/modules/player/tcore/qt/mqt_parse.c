@@ -22,7 +22,9 @@ mqt_ret_t mqtFGetSampleDescExtOffset(int fd, u_int64_t offset, u_int32_t type, u
 	mqt_ret_t ret;
 	AtomSizeAndType st;
 	u_int32_t format;
-	u_int32_t size;
+	u_int32_t header_size;
+	u_int64_t pos;
+	u_int64_t end;
 
 	*ext_offset = lseek(fd, offset, SEEK_SET);
 	ret = mqtFGlanceAtomSizeAndType(fd, &st);
@@ -31,30 +33,31 @@ mqt_ret_t mqtFGetSampleDescExtOffset(int fd, u_int64_t offset, u_int32_t type, u
 	}
 	format = MQT_GET_UINT32(st.atom_type);
 	if (format == MQT_TYPE_AT3 || format == MQT_TYPE_DRMA) {
-		lseek(fd, 52, SEEK_CUR);
+		header_size = 52;
 	} else if (format == MQT_TYPE_MP4V || format == MQT_TYPE_DRMV) {
-		lseek(fd, 86, SEEK_CUR);
+		header_size = 86;
 	} else {
 		dmsg("mqtFGetSampleDescExtOffset: SampleDescription Extension %s is not supported.\n", st.atom_type);
 		return MQT_RET_NOT_SUPPORTED;
 	}
-	size = st.atom_size;
-	while (size != 0) {
+	end = offset + st.atom_size;
+	pos = offset + header_size;
+	while (pos < end) {
+		lseek(fd, pos, SEEK_SET);
 		ret = mqtFGlanceAtomSizeAndType(fd, &st);
 		if (ret != MQT_RET_OK) {
 			return ret;
 		}
 		if (type == MQT_GET_UINT32(st.atom_type)) {
-			*ext_offset = lseek(fd, 0, SEEK_CUR);
+			*ext_offset = pos;
+			return MQT_RET_OK;
+		}
+		if (st.atom_size < 8) {
 			break;
 		}
-		/* NOTE: bug: the file position is not moved to the next atom */
-		size -= st.atom_size;
+		pos += st.atom_size;
 	}
-	if (size == 0) {
-		return MQT_RET_NOT_FOUND;
-	}
-	return MQT_RET_OK;
+	return MQT_RET_NOT_FOUND;
 }
 
 /* Returns the size of all the samples of a media. */
@@ -192,23 +195,22 @@ mqt_ret_t mqtFGetAtomSizeAndType(int fd, AtomSizeAndType *st, u_int32_t *header_
 	u_char buf[4];
 	int n;
 
-	/* NOTE: bug: n is the result of the comparison, not the number of bytes read */
-	if ((n = mqtRead(fd, buf, 4) != 4)) {
+	if ((n = mqtRead(fd, buf, 4)) != 4) {
 		return mqtFullReadErr(fd, n);
 	}
 	st->atom_size = MQT_GET_UINT32(buf);
-	if ((n = mqtRead(fd, buf, 4) != 4)) {
+	if ((n = mqtRead(fd, buf, 4)) != 4) {
 		return mqtFullReadErr(fd, n);
 	}
 	bytencpy(st->atom_type, buf, 4);
 	*header_size = 8;
 	if (st->atom_size == 1) {
 		*header_size = 16;
-		if ((n = mqtRead(fd, buf, 4) != 4)) {
+		if ((n = mqtRead(fd, buf, 4)) != 4) {
 			return mqtFullReadErr(fd, n);
 		}
 		st->atom_size_ext_upper = MQT_GET_UINT32(buf);
-		if ((n = mqtRead(fd, buf, 4) != 4)) {
+		if ((n = mqtRead(fd, buf, 4)) != 4) {
 			return mqtFullReadErr(fd, n);
 		}
 		st->atom_size_ext_lower = MQT_GET_UINT32(buf);

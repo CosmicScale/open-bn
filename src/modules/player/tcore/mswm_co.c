@@ -127,7 +127,7 @@ static tc_result_t mswm_write_msa_header(mswm_co_data_t *data, mswm_track_name_t
 	memcpy(header + sizeof(header) - 16, header, 16);
 	if (tc_ms_write_file(ms->file, header, &size) != 0 || size != sizeof(header)) {
 		write_log(TC_LOG_ERR, "%s() failed. write MSA file.", __FUNCTION__);
-		if (tc_ms_close_file(NULL) != 0) { /* NOTE: bug: closes NULL, the file stays open */
+		if (tc_ms_close_file(ms->file) != 0) {
 			write_log(TC_LOG_ERR, "%s() failed. close MSA file.", __FUNCTION__);
 		}
 		result = TC_ERR_DEVICE_IO;
@@ -425,8 +425,8 @@ tc_result_t mswm_co_fin(mswm_checkout_context_t *context, void *checkout_info_p,
 		result = TC_ERR_DEVICE_IO_CONTENT;
 		goto close;
 	}
-	Pblist_save(&context->data.ms.pblist, 1);
-	if (!ret) { /* NOTE: bug: tests the result of Pblist_reg again, the result of Pblist_save is lost */
+	ret = Pblist_save(&context->data.ms.pblist, 1);
+	if (!ret) {
 		write_log(TC_LOG_ERR, "%s() failed. Pblist_save()", __FUNCTION__);
 		result = TC_ERR_DEVICE_IO_CONTENT;
 		goto close;

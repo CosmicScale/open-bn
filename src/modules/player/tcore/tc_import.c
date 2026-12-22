@@ -78,6 +78,7 @@ fin_security_data:
 	fin_import_context_security_data(import_context);
 free_ur:
 	tc_free_data(import_context->ur_data);
+	import_context->ur_data = NULL;
 end:
 	write_log(TC_LOG_ERR, TC_RESULT_LOG_FORMAT, __FUNCTION__, result, line);
 	return result;

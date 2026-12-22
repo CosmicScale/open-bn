@@ -149,7 +149,7 @@ MqtAtomPackage *mqtNewTrack(MqtAtomPackage *movie, MqtAtomPackage *ref)
 	}
 	if (mqtAddAtomPackageToTree(movie, track) != MQT_RET_OK) {
 		mqtDelAtomPackage(track);
-		goto error; /* NOTE: bug: the track is freed twice */
+		return NULL;
 	}
 	ap = mqtNewAtomPackage(MQT_TYPE_TKHD, track);
 	if (ap == NULL) {
@@ -266,7 +266,7 @@ MqtAtomPackage *mqtNewMedia(MqtAtomPackage *track, u_int32_t media_type)
 	}
 	if (mqtAddAtomPackageToTree(track, media) != MQT_RET_OK) {
 		mqtDelAtomPackage(media);
-		goto error; /* NOTE: bug: the media is freed twice */
+		return NULL;
 	}
 	ap = mqtNewAtomPackage(MQT_TYPE_MDHD, media);
 	if (ap == NULL) {
@@ -1627,7 +1627,7 @@ static mqt_ret_t mqtSetDefaultMovieResourceParams(MqtAtomPackage *movie)
 {
 	MqtMovieResourceParams params;
 
-	/* NOTE: bug: the creation and modification times are not set */
+	memset(&params, 0, sizeof(params));
 	params.TimeScale = 600;
 	return mqtSetMovieResourceParams(movie, &params);
 }
@@ -1637,15 +1637,11 @@ static mqt_ret_t mqtSetDefaultTrackParams(MqtAtomPackage *track)
 {
 	MqtTrackParams params;
 
-	/* NOTE: bug: the flags and the creation and modification times are not set */
+	memset(&params, 0, sizeof(params));
 	params.TrackID = 1;
 	params.Volume = 0x100;
 	params.TrackWidth = 0;
 	params.TrackHeight = 0;
-	params.Reserved[0] = 0;
-	params.Reserved[1] = 0;
-	params.Reserved[2] = 0;
-	params.Reserved[3] = 0;
 	return mqtSetTrackParams(track, &params);
 }
 
@@ -1656,7 +1652,7 @@ static mqt_ret_t mqtSetDefaultMediaParams(MqtAtomPackage *media)
 	char media_handler_name[] = "Sound Media Handler";
 	char data_handler_name[] = "URL Data Handler";
 
-	/* NOTE: bug: the creation and modification times are not set */
+	memset(&params, 0, sizeof(params));
 	params.MediaType = MQT_MEDIA_TYPE_SOUN;
 	params.TimeScale = MQT_SAMPLING_RATE;
 	params.MediaHandlerSubType = MQT_TYPE_SOUN;
@@ -1742,7 +1738,8 @@ mqt_ret_t mqtConvEncAt3ToMqt(int enc_fd, mqt_stsd_t *stsd, int mqt_fd)
 	if (ret != MQT_RET_OK) {
 		return ret;
 	}
-	/* NOTE: bug: a mono track (bit 0 clear) leaves the mode unset */
+	/* a mono track has no mode: mqtGetAtr3Inf refuses it */
+	inf.mode = 0;
 	if (stsd->at3_mode & 1) {
 		if (stsd->at3_mode & 2) {
 			inf.mode = 2;

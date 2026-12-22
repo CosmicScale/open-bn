@@ -368,8 +368,7 @@ int dspWriteBuffer(unsigned char *data, int size)
 			memmove(&dsp.buffer[dsp.writePos], data, size);
 			dsp.writePos += size;
 		} else {
-			space = (int)&dsp.buffer[readPos];
-			space -= writePos; /* NOTE: bug: the address, not the offset */
+			space = readPos - writePos;
 			if (space > 0 && space < size && count != 0)
 				return 0;
 			memmove(&dsp.buffer[dsp.writePos], data, size - wrapped);
@@ -436,12 +435,13 @@ static void dspMakeFFTData(short *data, int size, int channel)
 {
 	int i;
 	int n = FFT_POINTS;
+	unsigned char *row = channel == 1 ? waveBufRs[0] : waveBufLs[0];
 	float power;
 
 	if (aData == NULL || aOUT_a_rl == NULL || aOUT_a_im == NULL)
 		return;
-	if (channel != 1)
-		data += channel;
+	if (channel == 1)
+		data++;
 	for (i = 0; i < n; i++) {
 		if (channel != 2)
 			aData[i] = data[0];
@@ -456,16 +456,12 @@ static void dspMakeFFTData(short *data, int size, int channel)
 			aData[i] = log10f(power) * (127.0f / 9.0f);
 		else
 			aData[i] = 0;
-		waveBufLs[0][i] = (int)aData[i];
+		row[i] = (int)aData[i];
 	}
-	if (channel == 2) {
-		dsp.waveL = waveBufLs[0];
-		dsp.waveR = waveBufLs[0];
-	} else if (channel == 0) {
-		dsp.waveL = waveBufLs[0];
-	} else {
-		dsp.waveR = waveBufLs[0];
-	}
+	if (channel != 1)
+		dsp.waveL = row;
+	if (channel != 0)
+		dsp.waveR = row;
 }
 
 /* Sets up the sound device (16-bit stereo at 44.1 kHz) and starts the writer thread. */

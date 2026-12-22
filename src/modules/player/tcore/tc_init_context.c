@@ -153,8 +153,7 @@ static tc_result_t init_mqt_track_info(MQTInf mqt_inf, tc_mqt_context_t *mqt_con
 		case MQT_FORMAT_ATRAC3:
 			track_info_p->codec = TC_TRACK_CODEC_AT3;
 			if (init_min_buf_size(*mqt_context_p, i, &track_info_p->min_buf_size) != TC_OK) {
-				write_log(TC_LOG_ERR,
-				    "%s() init_min_buf_size() unknown bitrate"); /* NOTE: bug: no argument */
+				write_log(TC_LOG_ERR, "%s() init_min_buf_size() unknown bitrate", __FUNCTION__);
 				return TC_ERR_MQT_CORRUPT;
 			}
 			break;
@@ -242,7 +241,6 @@ tc_result_t tc_fin_mqt_context(tc_mqt_context_t mqt_context)
 	}
 
 	if (tc_close(mqt_context->fd) < 0) {
-		tc_close(mqt_context->fd); /* NOTE: bug: the file is closed twice */
 		free(mqt_context);
 		return TC_ERR_MQT_IO;
 	}

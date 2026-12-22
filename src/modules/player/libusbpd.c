@@ -136,7 +136,6 @@ int ScanPD(int index, int flags)
 		if (fgets(line, sizeof(line), fp) == NULL)
 			break;
 		if (err) {
-
 			fclose(fp);
 			return -1;
 		}
@@ -407,7 +406,7 @@ int CheckoutToPDStart(char *path, char *usageRule, PD_TRACK_NAME *name, PD_CHECK
 		ret = tc_get_audio_info(mqt_context, track, &audio);
 		if (ret != 0)
 			goto fin_checkout;
-		if (audio.bitrate > 8) { /* NOTE: bug: lets 8 through, past the end of frames */
+		if (audio.bitrate >= sizeof(frames) / sizeof(frames[0])) {
 			ret = TC_ERR_DEVICE_UNSUPPORTED_BITRATE;
 			goto fin_checkout;
 		}
@@ -1534,7 +1533,7 @@ static void LCMapString(int locale, int flags, char *src, int srclen, char *dst,
 			} else if (SJIS_IS(p, SJIS_RIGHT_CURLY_BRACKET)) {
 				p++;
 				i++;
-				*q++ = '~'; /* NOTE: bug: the full-width closing brace becomes a tilde */
+				*q++ = '}';
 			} else if (SJIS_IS(p, SJIS_LEFT_CORNER_BRACKET)) {
 				p++;
 				i++;
