@@ -27,6 +27,7 @@ OUT = 'build/test'
 TESTS = {
     'import_test': ['tests/import_test.cpp', 'tests/support/fakepfs.cpp'],
     'gettext_test': ['tests/gettext_test.cpp'],
+    'musictext_test': ['tests/musictext_test.cpp', 'src/modules/player/musictext.cpp'],
     'amx_loader_test': ['tests/amx_loader_test.cpp'],
     'dnas_ar_test': ['tests/dnas_ar_test.cpp', 'tests/support/fakepfs.cpp'],
     'input_test': ['tests/input_test.cpp'],

@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <time.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <dirent.h>
@@ -16,6 +17,7 @@
 #include <linux/rtc.h>
 #include "sqlite.h"
 #include "modules/player/libdatabase.h"
+#include "modules/player/musictext.h"
 
 /* Debug output, compiled out. */
 #define DPRINTF(x)
@@ -205,7 +207,7 @@ int dbSalvageContents(void)
 	char dir[1025], pcm[1025], mqt[1025];
 	struct stat pcmStat, mqtStat;
 	char values[3073];
-	char length[32];
+	char length[32], date[32];
 	struct dirent **discs, **albums;
 	int ndiscs, nalbums, i, j, track, found;
 	int albumNo = 1;
@@ -216,6 +218,7 @@ int dbSalvageContents(void)
 	ndiscs = scandir(CONTENTS_DIR, &discs, NULL, alphasort);
 	if (ndiscs < 0)
 		return 1;
+	LoadMusicTexts(0);
 	for (i = 2; i < ndiscs; i++) {
 		sprintf(dir, "%s/%s", CONTENTS_DIR, discs[i]->d_name);
 		nalbums = scandir(dir, &albums, NULL, alphasort);
@@ -237,12 +240,14 @@ int dbSalvageContents(void)
 				min = secs % 3600 / 60;
 				sec = secs % 3600 % 60;
 				sprintf(length, "%02d:%02d:%02d", hour, min, sec);
-				sprintf(values, "'%s', %d, '%s%d', '%s%d', %d, '%s', 0, now(), '%s', '%s'", pcm,
-				    pcmStat.st_size, "\343\202\242\343\203\253\343\203\220\343\203\240", albumNo,
-				    "\343\203\210\343\203\251\343\203\203\343\202\257", track, track, discs[i]->d_name,
-				    length, "\344\270\215\346\230\216");
+				strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S", localtime(&pcmStat.st_mtime));
+				sprintf(values, "'%s', %d, '%s%d', '%s%d', %d, '%s', 0, '%s', '%s', '%s', '', '', ''",
+				    pcm, pcmStat.st_size, GetMusicText(MUSIC_TEXT_ALBUM), albumNo,
+				    GetMusicText(MUSIC_TEXT_TRACK), track, track, discs[i]->d_name, date, length,
+				    GetMusicText(MUSIC_TEXT_UNKNOWN));
 				database_method(DB_TABLE, "INSERT", values,
-				    "url, datasize, albumname, songname, trackno, discid, format, importdate, length, artistname");
+				    "url, datasize, albumname, songname, trackno, discid, format, importdate, length, "
+				    "artistname, albumname2, songname2, artistname2");
 			}
 			if (found == 1) {
 				secs = total / PCM_BYTES_PER_SEC;
@@ -250,12 +255,13 @@ int dbSalvageContents(void)
 				min = secs % 3600 / 60;
 				sec = secs % 3600 % 60;
 				sprintf(length, "%02d:%02d:%02d", hour, min, sec);
-				sprintf(values, "%d, '%s%d', '%s/%s', %d, '%s', %d, -1, '%s'", albumNo,
-				    "\343\202\242\343\203\253\343\203\220\343\203\240", albumNo, dir, albums[j]->d_name,
-				    tracks, length, total, "\344\270\215\346\230\216");
+				sprintf(values, "%d, '%s%d', '%s/%s', %d, '%s', %d, -1, '%s', '', ''", albumNo,
+				    GetMusicText(MUSIC_TEXT_ALBUM), albumNo, dir, albums[j]->d_name, tracks, length,
+				    total, GetMusicText(MUSIC_TEXT_UNKNOWN));
 				albumNo++;
 				database_method(DB_TABLE, "INSERT", values,
-				    "album_no, albumname, url, trackno, length, datasize, format, artistname");
+				    "album_no, albumname, url, trackno, length, datasize, format, artistname, "
+				    "albumname2, artistname2");
 			}
 		}
 	}
@@ -314,7 +320,7 @@ int dbDeleteContents(void)
  */
 int database_init(void)
 {
-	char sql[128];
+	char sql[64 + MUSIC_TEXT_SIZE];
 	struct rtc_time tm;
 	int version = 0;
 	int fd;
@@ -355,9 +361,9 @@ int database_init(void)
 	close(fd);
 	strcpy(sql, "format = -2");
 	if (database_method(DB_TABLE, "SELECT", "oid", sql) <= 0) {
-		sprintf(sql, "'0', '%s1', -2, '%04d-%02d-%02d %02d:%02d:%02d'",
-		    "\343\201\212\346\260\227\343\201\253\345\205\245\343\202\212", tm.tm_year + 1900, tm.tm_mon + 1,
-		    tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+		LoadMusicTexts(0);
+		sprintf(sql, "'0', '%s1', -2, '%04d-%02d-%02d %02d:%02d:%02d'", GetMusicText(MUSIC_TEXT_FAVORITE),
+		    tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
 		database_method(DB_TABLE, "INSERT", sql, "url, albumname, format, importdate");
 	}
 	sDatabaseInitFlag = 1;

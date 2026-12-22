@@ -1,7 +1,6 @@
 /*
- * The natives of the player library (/opt0/bn/modules/player.so, installed by the language pack): one variadic native
- * that takes a command number and its arguments. The arguments go by address, so a command can write its results into
- * them.
+ * The natives of the player library (/opt0/bn/modules/player.so): one variadic native that takes a command number and
+ * its arguments. The arguments go by address, so a command can write its results into them.
  */
 
 /* The units of the player. */

@@ -26,6 +26,7 @@ src/modules/player/libhdp.c
 src/modules/player/omgFunc.c
 src/modules/player/libusbpd.c | -fno-common
 src/modules/player/MDGroup.c | -fno-common
+src/modules/player/musictext.cpp
 src/modules/player/tcore/tc_get_contents_info.c
 src/modules/player/tcore/tc_import.c
 src/modules/player/tcore/tc_import_mqt.c

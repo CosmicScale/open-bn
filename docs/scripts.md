@@ -94,7 +94,7 @@ share include files, in `src/bnx/include/`:
   parameters, disc types, blend modes, resource textures, ...).
 - `<library>.inc` (`mailer.inc`, `edclient.inc`, `movie.inc`, `photo.inc`, ...): the natives of
   a library, under its `#pragma library`, in the order of the FuncTable of
-  `/opt0/bn/modules/<library>.so` (`player.so` comes with the language pack). The mailer's
+  `/opt0/bn/modules/<library>.so`. The mailer's
   natives are all variadic; `mailer.inc` also has the constants its scripts share (folders,
   message states, the screens and modes the pages pass to each other), `player.inc` the numbers
   of the player commands.

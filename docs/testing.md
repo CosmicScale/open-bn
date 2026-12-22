@@ -39,6 +39,8 @@ programs from the PC on a random TCP port: a firewall on the PC must let it thro
 - **`gettext_test`**: the pad-help labels of text input (`GetText`, `src/app/gettext.cpp`) read from the
   `TEXT` elements of an `fg.xml` written in `/bntmp/test`, the built-in labels kept when the file
   or an element is missing, and long labels cut to the 31 bytes the system script `fg` has room for.
+- **`musictext_test`**: the names `player.so` gives to ripped albums and tracks (`src/modules/player/musictext.cpp`),
+  read from the `TEXT` elements of a `music.xml`.
 - **`amx_loader_test`**: the modules of the pages (`thXmlLoader`, `src/script/thxmlloader.cpp`),
   loaded as `bn` loads a page, from pages written in `/bntmp/test`. The plain module is a small
   program the test builds, written in `/opt0/bn/script/` under names starting with

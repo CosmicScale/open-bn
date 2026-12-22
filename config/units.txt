@@ -30,6 +30,7 @@ src/thread/thposixthread_nocode.cpp | -fno-exceptions
 src/fw/gsbuf.c | -fno-common
 src/http/httpfile.cpp | -fno-exceptions -DNDEBUG
 src/app/gettext.cpp | -fno-exceptions
+src/app/textelement.cpp | -fno-exceptions
 src/app/desktop.cpp | -fno-exceptions
 src/gfx/font.cpp | -fno-exceptions
 src/ui/msgbox.cpp | -fno-exceptions -DNDEBUG

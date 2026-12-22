@@ -1,5 +1,5 @@
 /*
- * The player module (/opt0/bn/modules/player.so, installed by the language pack): one variadic Small native,
+ * The player module (/opt0/bn/modules/player.so): one variadic Small native,
  * playerExecCommand, that hands a player command and its arguments to CPlayControl.
  */
 
