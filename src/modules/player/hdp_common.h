@@ -20,9 +20,8 @@
 extern "C" {
 #endif
 
-/* A position in a track. */
+/* A position in a track, in BCD. */
 typedef struct {
-	unsigned char track;
 	unsigned char min;
 	unsigned char sec;
 	unsigned char frame;
@@ -30,13 +29,11 @@ typedef struct {
 
 /* One track of the table of contents, read from the jukebox database. */
 typedef struct {
-	/* 0x00 */ int unk_00;
-	/* 0x04 */ unsigned int size;   /* "datasize", in 2352-byte blocks */
-	/* 0x08 */ unsigned char track; /* "trackno" */
-	/* 0x09 */ unsigned char unk_09[7];
-} HDP_TOC; /* size = 0x10 */
+	unsigned int size;   /* "datasize", in CD frames */
+	int track;           /* "trackno" */
+} HDP_TOC;
 
-/* The states of the player: HDP_COMMON.status is the one asked for, threadState the one the player thread is in. */
+/* The states of the player: HDP_COMMON.state is the one asked for, threadState the one the player thread is in. */
 enum {
 	HDP_STATE_NONE = 0,
 	HDP_STATE_PLAY = HDP_CMD_PLAY,
@@ -46,142 +43,171 @@ enum {
 	HDP_STATE_REWIND = HDP_CMD_REWIND,
 };
 
-typedef struct {
-	/* 0x0000 */ int status; /* HDP_STATE_*: the state asked for, HDP_STATE_NONE once the thread has taken it */
-	/* 0x0004 */ int subStatus;
-	/* 0x0008 */ int commandId; /* of the command being run, -1 for one of the inner queue */
-	/* 0x000C */ int error; /* CDP_ERROR_* of the last command */
-	/* 0x0010 */ int unk_0010;
-	/* 0x0014 */ int threadState; /* HDP_STATE_PLAY, HDP_STATE_STOP or HDP_STATE_PAUSE */
-	/* 0x0018 */ int search;      /* HDP_STATE_FORWARD, HDP_STATE_REWIND, or HDP_STATE_NONE */
-	/* 0x001C */ HDP_TIME time; /* where the playback is */
-	/* 0x0020 */ int listMode; /* HDP_LIST_* */
-	/* 0x0024 */ int playMode;     /* 4: shuffle */
-	/* 0x0028 */ int playTimeMode; /* what hdpSetPlayTimeData computes */
-	/* 0x002C */ int *playList;    /* the track numbers in playing order */
-	/* 0x0030 */ int playIndex;    /* the current entry of playList */
-	/* 0x0034 */ int playEnd;
-	/* 0x0038 */ unsigned int tocNum;
-	/* 0x003C */ HDP_TOC *toc;
-	/* 0x0040 */ HDP_TIME startTime;
-	/* 0x0044 */ unsigned char index; /* 1, as CDP_STATS.index past the pregap */
-	/* 0x0048 */ int volumeSet;     /* hdpSetMasterVolume has been called since play (re)started */
-	/* 0x004C */ int digitalOut;    /* hdpSetDigitalOutput has been called */
-	/* 0x0050 */ int streamStarted; /* the player thread has started on a track */
-	/* 0x0054 */ int spdifMode; /* 2 with the S/PDIF output, 15 without */
-	/* 0x0058 */ int unk_0058;
-	/* 0x005C */ int unk_005C;
-	/* 0x0060 */ int volume;   /* HDP_CMD_VOLUME */
-	/* 0x0064 */ int unk_0064; /* special command 52 */
-	/* 0x0068 */ int unk_0068;
-	/* 0x006C */ int unk_006C; /* toggled by special command 53 */
-	/* 0x0070 */ int threadArg; /* the argument of hdpStartThread */
-	/* 0x0074 */ int exit; /* 1 asks the player thread to end, 2 once it has ended */
-	/* 0x0078 */ unsigned char unk_0078[0x14];
-	/* 0x008C */ int position; /* in CD frames of the current track */
-	/* 0x0090 */ unsigned char unk_0090[0xC];
-	/* 0x009C */ int readSize; /* bytes of the block of readBuf written to the sound buffer */
-	/* 0x00A0 */ FILE *fp;
-	/* 0x00A4 */ int fd;
-	/* 0x00A8 */ int unk_00A8;
-	/* 0x00AC */ char pcmPath[0x400]; /* the track as a PCM file */
-	/* 0x04AC */ char mqtPath[0x400]; /* the track as an OpenMG file */
-	/* 0x08AC */ char mp3Path[0x400];
-	/* 0x0CAC */ unsigned char unk_0CAC[0x100];
-	/* 0x0DAC */ unsigned char *readBuf; /* the read buffer of the PCM file, outbuf */
-	/* 0x0DB0 */ int unk_0DB0;
-	/* 0x0DB4 */ int playEndOut;   /* playEnd, as hdpStatusOut reports it */
-	/* 0x0DB8 */ int playIndexOut; /* the entry of playList being played, from 1 */
-	/* 0x0DBC */ int dispMin;      /* the time hdpSetPlayTimeData computed */
-	/* 0x0DC0 */ int dispSec;
-	/* 0x0DC4 */ int unk_0DC4;
-	/* 0x0DC8 */ int unk_0DC8;
-	/* 0x0DCC */ unsigned int trackSize; /* in CD frames */
-	/* 0x0DD0 */ HDP_TIME nowTime; /* time and startTime when play starts, as CDP_STATS.now */
-	/* 0x0DD4 */ int unk_0DD4;
-	/* 0x0DD8 */ HDP_TIME nowStartTime;
-	/* 0x0DDC */ int unk_0DDC;
-	/* 0x0DE0 */ int
-	    searchPos; /* the CD frame fast forward or rewind has reached: 0 to start from the playing one, -1 past the end */
-	/* 0x0DE4 */ HDP_COMMAND_QUEUE commandQueue;
-	/* 0x0E94 */ HDP_RESULT_QUEUE resultQueue;
-	/* 0x0F18 */ HDP_COMMAND_QUEUE innerQueue;
-	/* 0x0FC8 */ HDP_RESULT_QUEUE innerResult;
-	/* 0x104C */ char url[0x400]; /* the folder of the tracks */
-	/* 0x144C */ int omgState; /* the OpenMG library: -1 unknown, 0 closed, 1 open */
-	/* 0x1450 */ int pdDone; /* the progress of a conversion or a transfer: pdDone of pdTotal */
-	/* 0x1454 */ int pdTotal;
-	/* 0x1458 */ int pdStatus; /* set to stop the conversion or the transfer */
-	/* 0x145C */ int quality; /* the bitrate index of the compression (omgPcmToMqtBitrate) */
-	/* 0x1460 */ int pdTracks; /* the tracks of the portable device */
-	/* 0x1464 */ int result; /* of the last OpenMG command */
-	/* 0x1468 */ int pdStep;
-	/* 0x146C */ int pdTrack;
-	/* 0x1470 */ unsigned int pdInfo; /* PDGetType in the low byte, 0x8000 when the device is write protected */
-	/* 0x1474 */ tc_right_status_t rightStatus; /* of the track, MQTGetRightInfo */
-	/* 0x149C */ tc_audio_info_t audioInfo; /* of the track, MQTGetATRAC3Info */
-	/* 0x14A8 */ int fileSize; /* of the MQT file of the track */
-	/* 0x14AC */ int freeBlocks; /* of the hard disk, for PLAYER_MAKE_AREA */
-	/* 0x14B0 */ int favorite; /* play the favorites of a color instead of a folder */
-	/* 0x14B4 */ int compressing; /* HDP_CMD_COMPRESS is running: PcmToMQTProgress does not raise its priority */
-	/* 0x14B8 */ int area; /* PLAYER_GET_AREA_STATE */
-} HDP_COMMON; /* size = 0x14BC */
+/* How the player goes on at the end of a track (HDP_COMMON.playMode); hdpSetRepeatMode sets the first three. */
+enum {
+	HDP_PLAY_IN_ORDER = 0,
+	HDP_PLAY_REPEAT_ONE = 1,
+	HDP_PLAY_REPEAT_ALL = 2,
+	HDP_PLAY_SHUFFLE = 4, /* stops: the front end picks the next track */
+};
 
-/* The state of the compression thread _HddCompTh. */
+/* The job of a command that works on the files of the tracks or on the portable device (HDP_COMMON.jobStatus). */
+enum {
+	HDP_JOB_RUNNING = -2,
+	HDP_JOB_QUEUED = -1,
+	HDP_JOB_NONE = 0, /* or one that can be cancelled */
+	HDP_JOB_CANCEL = 1,
+};
+
+/* The result of the job (HDP_COMMON.result), besides the errors of the OpenMG core (tc_result_t). */
+enum {
+	HDP_RESULT_FAILED = -1,
+	HDP_RESULT_DONE = 0,
+	HDP_RESULT_RUNNING = 1,
+	HDP_RESULT_CANCELLED = 2,
+};
+
+/* What the progress of the job counts (HDP_COMMON.jobStep). */
+enum {
+	HDP_STEP_ONLY = 1, /* the whole job */
+	HDP_STEP_COMPRESS, /* the compression, the first half of a check-out */
+	HDP_STEP_CHECKOUT, /* the transfer after the compression, the second half */
+};
+
+/* The folder of the tracks in its partition (HDP_COMMON.area). */
+enum {
+	HDP_AREA_READY,
+	HDP_AREA_MISSING,
+	HDP_AREA_UNKNOWN, /* HDP_CMD_CHECK_AREA has not run yet */
+};
+
+/* The OpenMG library (HDP_COMMON.omgState). */
+enum {
+	HDP_OMG_BUSY = -1, /* being opened or closed */
+	HDP_OMG_CLOSED = 0,
+	HDP_OMG_OPEN = 1,
+};
+
+/* HDP_COMMON.pdBusy. */
+enum {
+	HDP_PD_GIVE_UP = -1, /* the answer to HDP_PD_WAIT: do not check the tracks in */
+	HDP_PD_FREE = 0,
+	HDP_PD_WAIT = 1, /* the device is being read, or a check-in waits for the front end to confirm it */
+};
+
+/* The bits of HDP_COMMON.pdInfo: the PDGetType of the device, and a write-protected disc. */
+#define HDP_PD_INFO_TYPE 0x00FF
+#define HDP_PD_INFO_PROTECTED 0x8000
+
+/* HDP_COMMON.searchPos past the start or the end of the track. */
+#define HDP_SEARCH_ENDED (-1)
+
+/* The columns of the tracks hdpSetTocData selects, for database_getvalue. */
+#define HDP_TRACK_COLUMNS \
+	"trackno,songname2,artistname2,length,scei_jukebox.url,datasize,format,usagerule,songname,artistname"
+enum {
+	HDP_COL_TRACKNO,
+	HDP_COL_TITLE_SJIS, /* in Shift-JIS; empty when only HDP_COL_TITLE is known */
+	HDP_COL_ARTIST_SJIS,
+	HDP_COL_LENGTH,
+	HDP_COL_URL,
+	HDP_COL_DATASIZE,
+	HDP_COL_FORMAT,
+	HDP_COL_USAGERULE,
+	HDP_COL_TITLE,
+	HDP_COL_ARTIST,
+};
+
+/* What the front end asks of the compression thread (HDP_COMP_STATUS.request). */
+enum {
+	HDP_COMP_HOLD = -1,
+	HDP_COMP_RUN = 0,
+	HDP_COMP_EXIT = 1,
+};
+
 typedef struct {
-	/* 0x000 */ int running;
-	/* 0x004 */ int exit; /* asks the thread to stop */
-	/* 0x008 */ int track; /* the track being compressed */
-	/* 0x00C */ int busy; /* the compression of track is running */
-	/* 0x010 */ char pcmPath[0x400]; /* the track being compressed, as a PCM file */
-	/* 0x410 */ char mqtPath[0x400]; /* and as an OpenMG file */
-	/* 0x810 */ char path[0x400]; /* the folder being scanned */
-} HDP_COMP_STATUS; /* size = 0xC10 */
+	int state;       /* HDP_STATE_*: the state asked for, HDP_STATE_NONE once the thread has taken it */
+	int busy;        /* the player thread is carrying out state: it takes no command */
+	int threadState; /* HDP_STATE_PLAY, HDP_STATE_STOP or HDP_STATE_PAUSE */
+	int search;      /* HDP_STATE_FORWARD, HDP_STATE_REWIND, or HDP_STATE_NONE */
+	int exit;        /* asks the player thread to end */
+
+	int listMode;    /* HDP_LIST_* */
+	int playMode;    /* HDP_PLAY_* */
+	int *playList;   /* the track numbers in playing order */
+	int playIndex;   /* the current entry of playList */
+	HDP_TOC *toc;
+	unsigned int tocNum;
+
+	HDP_TIME time;   /* the position of play in the track, */
+	int position;    /* and the same in CD frames */
+	int searchPos; /* the CD frame fast forward or rewind has reached: 0 to start from the playing one, or HDP_SEARCH_ENDED */
+	unsigned int trackSize; /* in CD frames */
+	int fd; /* the PCM file of the track, open while it plays */
+	char pcmPath[0x400]; /* the track as a PCM file */
+	char mqtPath[0x400]; /* the track as an OpenMG file */
+
+	PLAYER_QUEUE queue; /* the commands of the front end */
+	PLAYER_QUEUE innerQueue; /* the ones the player gives itself, which go first */
+
+	char url[0x400]; /* the folder of the tracks */
+	int favorite; /* play the favorites of a color instead of a folder */
+	int area; /* HDP_AREA_* */
+	int omgState; /* HDP_OMG_* */
+	int quality; /* of the compression, 0 to 2 */
+	int compressing; /* HDP_CMD_COMPRESS is running: PcmToMQTProgress does not raise its priority */
+
+	int jobStatus; /* HDP_JOB_* */
+	int result; /* HDP_RESULT_*, or a tc_result_t */
+	int jobStep; /* HDP_STEP_* */
+	int jobDone; /* the progress of a conversion or a transfer: jobDone of jobTotal */
+	int jobTotal;
+
+	int pdTracks; /* the tracks of the portable device */
+	int pdBusy; /* HDP_PD_* */
+	unsigned int pdInfo; /* HDP_PD_INFO_* */
+
+	tc_right_status_t rightStatus; /* what HDP_CMD_TRACK_INFO reads of a track: MQTGetRightInfo, */
+	tc_audio_info_t audioInfo; /* MQTGetATRAC3Info, */
+	int fileSize; /* and the size of the MQT file */
+} HDP_COMMON;
+
+/* The state of the compression thread hdpCompressThread. */
+typedef struct {
+	int running;
+	int request; /* HDP_COMP_* */
+	int busy; /* a track is being compressed */
+	char pcmPath[0x400]; /* the track, as a PCM file */
+	char mqtPath[0x400]; /* and as an OpenMG file */
+	char path[0x400]; /* its folder */
+} HDP_COMP_STATUS;
 
 extern HDP_COMMON gHdpCommon;
 extern HDP_COMP_STATUS stCompStatus;
 
 /* hdp_commandfunc.c */
 extern pthread_mutex_t hdpMutex;
-extern pthread_cond_t hdpStatusCond;
-extern pthread_cond_t hdpWriteCond;
+extern pthread_cond_t hdpWakeCond;
+extern pthread_cond_t hdpRoomCond;
 extern pthread_mutex_t hdpCompMutex;
 extern pthread_cond_t hdpCompCond;
-
-void hdpInitWorkArea(void);
-int hdpStartThread(int arg);
+int hdpStartThread(void);
 int hdpEndThread(void);
-void hdpStatusOut(void);
-int hdpGetSPDIF(void);
-void hdpStartPlay(int index, int resume);
-void hdpExitPlayer(void);
-void hdpSetMasterVolume(int channel, int volume);
-void hdpSetDigitalOutput(int on);
-void hdpSetDigitalOutDemute(int on);
-void hdpSetReverb(void);
-int hdpGetTocInfNum(int index);
-void hdpSetPlayTimeData(void);
 
 /* hdp_playfunc.c */
 void hdpSetTocData(void);
-int hdpStatsInit(void);
+void hdpClearTime(void);
+void hdpStatsInit(void);
 int hdpGetPlayerCommand(void);
-void hdpPlayModeDivision(HDP_COMMAND command);
-void hdpBasicCommandDivision(HDP_COMMAND command);
-void hdpSpecialCommandDivision(HDP_COMMAND command);
-int hdpInitInnerQueue(HDP_COMMAND_QUEUE *queue, HDP_RESULT_QUEUE *result);
-int hdpSetCommandInnerQueue(int type, int command, int param);
-int hdpGetCommandInnerQueue(HDP_COMMAND *command);
+void hdpQueueInnerCommand(int command, int param);
+void hdpSetTrackPaths(int index);
 
 /* hdp_playthread.c */
-void hdpStatusCondWait(void);
-void hdpWriteCondWait(int space);
-void hdpDataClear(void);
-void *_HddPlayTh(void *arg);
-void hdpPlayThreadEnd(void);
-void _HddCompTh(void *arg);
-int hdpCheckPcm(struct dirent *ent);
-int hdpCompInit(void);
+void hdpWakePlayThread(void);
+void hdpWakeForRoom(int space);
+void hdpStopPlayThread(void);
+void *hdpPlayThread(void *arg);
+void *hdpCompressThread(void *arg);
 
 #ifdef __cplusplus
 }

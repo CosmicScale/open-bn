@@ -760,8 +760,6 @@ mqt_ret_t mqtFSetupMqtTree(int fd, MqtAtomPackage **root_p)
 			if (ret != MQT_RET_OK) {
 				return ret;
 			}
-		} else if (ap->kind == MQT_APACK_LEAF) {
-			ap->nchil = 0;
 		} else {
 			ap->nchil = 0;
 		}

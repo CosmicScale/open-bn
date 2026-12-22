@@ -44,14 +44,14 @@ tc_bool_t MGCRL_Write(MGCRL *mgcrl, tc_bool_t overwrite)
 
 	ret = tc_ms_mkdir(mgcrl->unit, csDirName);
 	if (ret != 0 && ret != 3) {
-		write_log(TC_LOG_ERR, "%s() failed. Can't make dir");
+		write_log(TC_LOG_ERR, "%s() failed. Can't make dir", __FUNCTION__);
 		return TC_FALSE;
 	}
 	if (tc_ms_open_file(mgcrl->unit, csFileName, TC_MS_O_RDWR | TC_MS_O_CREAT, &file) != 0 && overwrite) {
 		tc_ms_setattr(mgcrl->unit, csFileName, 0);
 		if (tc_ms_open_file(mgcrl->unit, csFileName, TC_MS_O_RDWR | TC_MS_O_CREAT | TC_MS_O_TRUNC, &file)
 		    != 0) {
-			write_log(TC_LOG_ERR, "%s() failed. Can't open MGCRL file");
+			write_log(TC_LOG_ERR, "%s() failed. Can't open MGCRL file", __FUNCTION__);
 			return TC_FALSE;
 		}
 	}
@@ -65,18 +65,18 @@ tc_bool_t MGCRL_Write(MGCRL *mgcrl, tc_bool_t overwrite)
 	buf[0x70] = 0xff;
 	size = sizeof(buf);
 	if (tc_ms_write_file(file, buf, &size) != 0) {
-		write_log(TC_LOG_ERR, "%s() failed. Can't write MGCRL file");
+		write_log(TC_LOG_ERR, "%s() failed. Can't write MGCRL file", __FUNCTION__);
 		if (tc_ms_close_file(file) != 0) {
-			write_log(TC_LOG_ERR, "%s() failed. Can't close MGCRL file");
+			write_log(TC_LOG_ERR, "%s() failed. Can't close MGCRL file", __FUNCTION__);
 		}
 		return TC_FALSE;
 	}
 	if (tc_ms_close_file(file) != 0) {
-		write_log(TC_LOG_ERR, "%s() failed. Can't close MGCRL file");
+		write_log(TC_LOG_ERR, "%s() failed. Can't close MGCRL file", __FUNCTION__);
 		return TC_FALSE;
 	}
 	if (tc_ms_setattr(mgcrl->unit, csFileName, TC_MS_ATTR_HIDDEN | TC_MS_ATTR_READONLY) != 0) {
-		write_log(TC_LOG_ERR, "%s() failed. Can't set MGCRL file attribute");
+		write_log(TC_LOG_ERR, "%s() failed. Can't set MGCRL file attribute", __FUNCTION__);
 		return TC_FALSE;
 	}
 	return size == sizeof(buf);

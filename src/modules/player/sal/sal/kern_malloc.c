@@ -64,10 +64,9 @@ u_char objectref[KMEM_NPAGES * KMEM_PAGE_SIZE / 8 / 8];
 
 static int kmem_initialized = 0;
 
+/* The tables start zeroed: they are not touched here, so that only the pages in use take memory. */
 void kmem_init(char *base, char *limit)
 {
-	int i;
-
 	if (kmem_initialized) {
 		return;
 	}
@@ -78,16 +77,6 @@ void kmem_init(char *base, char *limit)
 	kmemfree = kmembase + ctob(SMALL_PAGES);
 	ku_freelist.ku_next = &kmemusage[SMALL_PAGES];
 	ku_freelist.ku_next->ku_indx = -1;
-	for (i = 0; i < MINBUCKET + 16; i++) {
-		bucket[i].kb_next = NULL;
-		bucket[i].kb_last = NULL;
-	}
-	for (i = 0; i < sizeof(kmemusage) / sizeof(kmemusage[0]); i++) {
-		kmemusage[i].ku_next = NULL;
-	}
-	for (i = 0; i < sizeof(objectref); i++) {
-		objectref[i] = 0;
-	}
 }
 
 /* Frees every block still marked in objectref. */

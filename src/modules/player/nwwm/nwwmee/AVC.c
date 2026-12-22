@@ -584,16 +584,18 @@ BOOL ReadAVObjectTypeSpecificCapacityInfoBlock(int fd, NETMD_CAPACITY *capacity)
 	AVCCom_SetOperand(&cmd, 12, 0x00);
 	AVCCom_SetOperand(&cmd, 13, 0x00);
 	if (!AVCCom_Send(&cmd, fd) || !AVCCom_Recv(&rsp, fd)) {
-error:
-		AVCCom_Free(&cmd);
-		AVCCom_Free(&rsp);
-		return FALSE;
+		goto error;
 	}
 	capacity->remain = HMSF_TO_GROUPS(&rsp, 24);
 	capacity->total = HMSF_TO_GROUPS(&rsp, 17);
 	AVCCom_Free(&cmd);
 	AVCCom_Free(&rsp);
 	return TRUE;
+
+error:
+	AVCCom_Free(&cmd);
+	AVCCom_Free(&rsp);
+	return FALSE;
 }
 
 /* Reads the disc title in full-width (kind != 0) or half-width characters, a block at a time. */
@@ -637,10 +639,7 @@ BOOL ReadInfoBlockForDiscTitle(int fd, char *name, int kind)
 	AVCCom_SetOperand(&cmd, 14, 0x00);
 	AVCCom_SetOperand(&cmd, 15, 0x00);
 	if (!AVCCom_Send(&cmd, fd) || !AVCCom_Recv(&rsp, fd)) {
-error:
-		AVCCom_Free(&cmd);
-		AVCCom_Free(&rsp);
-		return FALSE;
+		goto error;
 	}
 	size = (AVCCom_GetOperand(&rsp, 12) << 8) + AVCCom_GetOperand(&rsp, 13) - AVC_INFO_BLOCK_HEADER_SIZE;
 	total = (AVCCom_GetData(&rsp, AVC_INFO_PRIMARY_FIELDS_LENGTH) << 8)
@@ -681,6 +680,11 @@ error:
 	AVCCom_Free(&cmd);
 	AVCCom_Free(&rsp);
 	return TRUE;
+
+error:
+	AVCCom_Free(&cmd);
+	AVCCom_Free(&rsp);
+	return FALSE;
 }
 
 /* Reads the character set of the titles: 0xFF when the recorder does not say. */
@@ -717,10 +721,7 @@ BOOL ReadInfoBlockForCharacterCode(int fd, BYTE *code, int kind)
 	AVCCom_SetOperand(&cmd, 14, 0x00);
 	AVCCom_SetOperand(&cmd, 15, 0x00);
 	if (!AVCCom_Send(&cmd, fd) || !AVCCom_Recv(&rsp, fd)) {
-error:
-		AVCCom_Free(&cmd);
-		AVCCom_Free(&rsp);
-		return FALSE;
+		goto error;
 	}
 	if (AVCCom_GetData(&rsp, 6) == 0x80) {
 		*code = AVCCom_GetData(&rsp, 7);
@@ -730,6 +731,11 @@ error:
 	AVCCom_Free(&cmd);
 	AVCCom_Free(&rsp);
 	return TRUE;
+
+error:
+	AVCCom_Free(&cmd);
+	AVCCom_Free(&rsp);
+	return FALSE;
 }
 
 /* Reads whether the disc is write-protected. */
@@ -1097,10 +1103,7 @@ BOOL ReadInfoBlockForAudioRecordingParameter(int fd, short descriptor, DWORD tra
 	AVCCom_SetOperand(&cmd, 14, 0x00);
 	AVCCom_SetOperand(&cmd, 15, 0x00);
 	if (!AVCCom_Send(&cmd, fd) || !AVCCom_Recv(&rsp, fd)) {
-error:
-		AVCCom_Free(&cmd);
-		AVCCom_Free(&rsp);
-		return FALSE;
+		goto error;
 	}
 	if (AVCCom_GetData(&rsp, 8) == NETMD_FORMAT_SP) {
 		strncpy(attr->codec, "AT1", 4);
@@ -1124,6 +1127,11 @@ error:
 	AVCCom_Free(&cmd);
 	AVCCom_Free(&rsp);
 	return TRUE;
+
+error:
+	AVCCom_Free(&cmd);
+	AVCCom_Free(&rsp);
+	return FALSE;
 }
 
 /*
@@ -1160,10 +1168,7 @@ BOOL ReadInfoBlockForSizeIndicator(int fd, short descriptor, DWORD track, NETMD_
 	AVCCom_SetOperand(&cmd, 14, 0x00);
 	AVCCom_SetOperand(&cmd, 15, 0x00);
 	if (!AVCCom_Send(&cmd, fd) || !AVCCom_Recv(&rsp, fd)) {
-error:
-		AVCCom_Free(&cmd);
-		AVCCom_Free(&rsp);
-		return FALSE;
+		goto error;
 	}
 	attr->length = (BCD_HIGH(AVCCom_GetData(&rsp, 7)) * 1000 + BCD_LOW(AVCCom_GetData(&rsp, 7)) * 100
 	                   + BCD_HIGH(AVCCom_GetData(&rsp, 8)) * 10 + BCD_LOW(AVCCom_GetData(&rsp, 8)))
@@ -1190,6 +1195,11 @@ error:
 	AVCCom_Free(&cmd);
 	AVCCom_Free(&rsp);
 	return TRUE;
+
+error:
+	AVCCom_Free(&cmd);
+	AVCCom_Free(&rsp);
+	return FALSE;
 }
 
 /* Reads whether a track is protected against editing. */
@@ -1270,10 +1280,7 @@ BOOL ReadMediaAndEditStatusInfoBlock(int fd, BOOL *editable)
 	AVCCom_SetOperand(&cmd, 15, 0x00);
 	AVCCom_SetOperand(&cmd, 16, 0x00);
 	if (!AVCCom_Send(&cmd, fd) || !AVCCom_Recv(&rsp, fd)) {
-error:
-		AVCCom_Free(&cmd);
-		AVCCom_Free(&rsp);
-		return FALSE;
+		goto error;
 	}
 	if (AVCCom_GetData(&rsp, 6) & 0x40) {
 		*editable = TRUE;
@@ -1283,6 +1290,11 @@ error:
 	AVCCom_Free(&cmd);
 	AVCCom_Free(&rsp);
 	return TRUE;
+
+error:
+	AVCCom_Free(&cmd);
+	AVCCom_Free(&rsp);
+	return FALSE;
 }
 
 /*
@@ -1768,10 +1780,7 @@ int NetMDPower(int fd, BOOL on, BOOL control)
 		AVCCom_SetOperand(&cmd, 0, AVC_POWER_OFF);
 	}
 	if (!AVCCom_Send(&cmd, fd) || !AVCCom_Recv(&rsp, fd)) {
-error:
-		AVCCom_Free(&cmd);
-		AVCCom_Free(&rsp);
-		return FALSE;
+		goto error;
 	}
 	if (AVCCom_GetCTS(&rsp) == AVC_NOT_IMPLEMENTED) {
 		AVCCom_Free(&cmd);
@@ -1781,6 +1790,11 @@ error:
 	AVCCom_Free(&rsp);
 	AVCCom_Free(&cmd);
 	return TRUE;
+
+error:
+	AVCCom_Free(&cmd);
+	AVCCom_Free(&rsp);
+	return FALSE;
 }
 
 /* Turns the recorder off when it is on, and on when it is off. */

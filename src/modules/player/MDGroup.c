@@ -9,13 +9,14 @@
 #include <string.h>
 
 #include "MDGroup.h"
+#include "sjis.h"
 
 char m_DiscName[MD_DISCNAME_MAX];
 char m_DiscName2[MD_DISCNAME_MAX];
 GROUPINFO *m_pGroup;
 unsigned char m_PartNum;
 int m_TrackNum;
-int m_Semicoron; /* a ';' has been seen since the last group end */
+int m_Semicolon; /* a ';' has been seen since the last group end */
 
 /* Copies src to dst with the digits, '-', ';' and '/' turned into their Shift-JIS full-width forms. */
 static void Half2FullNum(char *dst, char *src)
@@ -24,24 +25,24 @@ static void Half2FullNum(char *dst, char *src)
 
 	while (*src != '\0') {
 		if (*src >= '0' && *src <= '9') {
-			code = *src + 0x821f;
+			code = *src - '0' + SJIS_DIGIT_ZERO;
 			*dst++ = code >> 8;
 			*dst++ = code;
 			src++;
 		} else if (*src == '-') {
-			*dst++ = 0x81;
-			*dst++ = 0x7c;
+			*dst++ = SJIS_LEAD(SJIS_MINUS_SIGN);
+			*dst++ = SJIS_TRAIL(SJIS_MINUS_SIGN);
 			src++;
 		} else if (*src == ';') {
-			*dst++ = 0x81;
-			*dst++ = 0x47;
+			*dst++ = SJIS_LEAD(SJIS_SEMICOLON);
+			*dst++ = SJIS_TRAIL(SJIS_SEMICOLON);
 			src++;
 		} else if (*src == '/') {
-			*dst++ = 0x81;
-			*dst++ = 0x5e;
+			*dst++ = SJIS_LEAD(SJIS_SOLIDUS);
+			*dst++ = SJIS_TRAIL(SJIS_SOLIDUS);
 			src++;
 		} else {
-			if (*src & 0x80 && src[1] != '\0') {
+			if (SJIS_IS_LEAD((unsigned char)*src) && src[1] != '\0') {
 				*dst++ = *src++;
 				*dst++ = *src++;
 			} else {
@@ -59,16 +60,16 @@ static void Full2HalfNum(char *dst, char *src)
 
 	while (src[0] != '\0' && src[1] != '\0') {
 		code = (src[0] << 8) + src[1];
-		if (code >= 0x824f && code <= 0x8258) {
-			*dst++ = code - 0x824f + '0';
+		if (code >= SJIS_DIGIT_ZERO && code <= SJIS_DIGIT_NINE) {
+			*dst++ = code - SJIS_DIGIT_ZERO + '0';
 			src += 2;
-		} else if (code == 0x817c) {
+		} else if (code == SJIS_MINUS_SIGN) {
 			*dst++ = '-';
 			src += 2;
-		} else if (code == 0x8147) {
+		} else if (code == SJIS_SEMICOLON) {
 			*dst++ = ';';
 			src += 2;
-		} else if (code == 0x815e) {
+		} else if (code == SJIS_SOLIDUS) {
 			*dst++ = '/';
 			src += 2;
 		} else {
@@ -112,7 +113,7 @@ int MDGroup_Init(char *DiscName, int TrackNum)
 	int ret = 1;
 
 	m_pGroup = NULL;
-	m_Semicoron = 0;
+	m_Semicolon = 0;
 	strcpy(m_DiscName, DiscName);
 	m_PartNum = MDGroup_GetPartCount(m_DiscName);
 	m_TrackNum = TrackNum;
@@ -249,9 +250,9 @@ int MDGroup_LoadName2(char *DiscName2)
 int MDGroup_IsGroupPartition(char *p)
 {
 	if (*p == ';')
-		m_Semicoron = 1;
-	if (m_Semicoron && MDGroup_IsGroupEnd(p)) {
-		m_Semicoron = 0;
+		m_Semicolon = 1;
+	if (m_Semicolon && MDGroup_IsGroupEnd(p)) {
+		m_Semicolon = 0;
 		return 1;
 	}
 	return 0;
@@ -282,18 +283,6 @@ unsigned char MDGroup_GetGroupCount(void)
 	return m_PartNum - 1;
 }
 
-int MDGroup_GetTrackCount(int Index)
-{
-	GROUPINFO *grpptr = m_pGroup;
-	int i;
-
-	for (i = MDGroup_NoDiscName(); i < Index && grpptr != NULL; i++)
-		grpptr = grpptr->pNext;
-	if (grpptr->FirstTrNo == -1)
-		return 0;
-	return grpptr->LastTrNo - grpptr->FirstTrNo + 1;
-}
-
 /* Parses part Index of the disc title (m_DiscName if bName, else m_DiscName2) into grpptr. */
 int MDGroup_AnalyzeGroupInfo(GROUPINFO *grpptr, int Index, int bName)
 {
@@ -308,7 +297,7 @@ int MDGroup_AnalyzeGroupInfo(GROUPINFO *grpptr, int Index, int bName)
 
 	p = bName ? m_DiscName : m_DiscName2;
 	if (Index > 0)
-		prevLast = MDGroup_GetTrackNo(Index - 1, -2);
+		prevLast = MDGroup_GetTrackNo(Index - 1, MD_LAST_TRACK);
 	grpptr->FirstTrNo = 0;
 	grpptr->LastTrNo = 0;
 	while (*p != '\0') {
@@ -324,7 +313,7 @@ int MDGroup_AnalyzeGroupInfo(GROUPINFO *grpptr, int Index, int bName)
 
 	if (*p == ';') {
 		p++;
-		grpptr->FirstTrNo = grpptr->LastTrNo = -1;
+		grpptr->FirstTrNo = grpptr->LastTrNo = MD_NO_TRACK;
 	} else {
 		if ((MDGroup_IsNumber(p) && p[1] == ';') || (MDGroup_IsNumber(p) && p[1] == '-')
 		    || (MDGroup_IsNumber(p) && MDGroup_IsNumber(p + 1) && p[2] == ';')
@@ -359,7 +348,7 @@ int MDGroup_AnalyzeGroupInfo(GROUPINFO *grpptr, int Index, int bName)
 	}
 
 	if (found) {
-		if (grpptr->FirstTrNo != -1) {
+		if (grpptr->FirstTrNo != MD_NO_TRACK) {
 			if (grpptr->FirstTrNo < prevLast) {
 				printf("Group Information Error(FirstTrackNo[prev])\n");
 				grpptr->FirstTrNo = prevLast + 1;
@@ -367,11 +356,11 @@ int MDGroup_AnalyzeGroupInfo(GROUPINFO *grpptr, int Index, int bName)
 			}
 			if (grpptr->FirstTrNo > 0 && grpptr->FirstTrNo > m_TrackNum) {
 				printf("Group Information Error(FirstTrackNo[over])\n");
-				grpptr->FirstTrNo = -1;
+				grpptr->FirstTrNo = MD_NO_TRACK;
 				ret = 0;
 			}
 		}
-		if (grpptr->LastTrNo != -1) {
+		if (grpptr->LastTrNo != MD_NO_TRACK) {
 			if (grpptr->LastTrNo < grpptr->FirstTrNo) {
 				printf("Group Information Error(LastTrackNo[less])\n");
 				grpptr->LastTrNo = grpptr->FirstTrNo;
@@ -384,8 +373,8 @@ int MDGroup_AnalyzeGroupInfo(GROUPINFO *grpptr, int Index, int bName)
 			}
 			if (grpptr->LastTrNo > 0 && grpptr->LastTrNo > m_TrackNum) {
 				printf("Group Information Error(LastTrackNo[over])\n");
-				if (grpptr->FirstTrNo == -1)
-					grpptr->LastTrNo = -1;
+				if (grpptr->FirstTrNo == MD_NO_TRACK)
+					grpptr->LastTrNo = MD_NO_TRACK;
 				else
 					grpptr->LastTrNo = m_TrackNum;
 				ret = 0;
@@ -406,8 +395,8 @@ int MDGroup_AnalyzeGroupInfo(GROUPINFO *grpptr, int Index, int bName)
 			grpptr->LastTrNo = 0;
 			grpptr->FirstTrNo = 0;
 		} else {
-			grpptr->LastTrNo = -1;
-			grpptr->FirstTrNo = -1;
+			grpptr->LastTrNo = MD_NO_TRACK;
+			grpptr->FirstTrNo = MD_NO_TRACK;
 		}
 	} else {
 		if (found) {
@@ -422,14 +411,14 @@ int MDGroup_AnalyzeGroupInfo(GROUPINFO *grpptr, int Index, int bName)
 			grpptr->LastTrNo = 0;
 			grpptr->FirstTrNo = 0;
 		} else {
-			grpptr->LastTrNo = -1;
-			grpptr->FirstTrNo = -1;
+			grpptr->LastTrNo = MD_NO_TRACK;
+			grpptr->FirstTrNo = MD_NO_TRACK;
 		}
 	}
 	return ret;
 }
 
-/* Returns the number of the track Track of group Index (-1: its first track, -2: its last track). */
+/* Returns the number of the track Track of group Index, or of its MD_FIRST_TRACK or MD_LAST_TRACK. */
 int MDGroup_GetTrackNo(int Index, int Track)
 {
 	GROUPINFO *grpptr = m_pGroup;
@@ -439,73 +428,11 @@ int MDGroup_GetTrackNo(int Index, int Track)
 		return 0;
 	for (i = MDGroup_NoDiscName(); i < Index && grpptr != NULL; i++)
 		grpptr = grpptr->pNext;
-	if (Track == -1)
+	if (Track == MD_FIRST_TRACK)
 		return grpptr->FirstTrNo;
-	if (Track == -2)
+	if (Track == MD_LAST_TRACK)
 		return grpptr->LastTrNo;
 	return grpptr->FirstTrNo + Track - 1;
-}
-
-/* Moves group Index to start at track Track. */
-int MDGroup_PutTrackNo(int Index, int Track)
-{
-	GROUPINFO *grpptr = m_pGroup;
-	int i, n;
-
-	assert(Index > 0);
-	if (MDGroup_GetGroupCount() == 0)
-		return 0;
-	for (i = MDGroup_NoDiscName(); i < Index && grpptr != NULL; i++)
-		grpptr = grpptr->pNext;
-	n = grpptr->LastTrNo - grpptr->FirstTrNo;
-	assert(Track > 0);
-	grpptr->FirstTrNo = Track;
-	grpptr->LastTrNo = Track + n;
-	MDGroup_SortGroup(Index);
-	return 1;
-}
-
-/* Returns the group that holds track Track, 0 if none. */
-int MDGroup_GetGroupNo(int Track)
-{
-	GROUPINFO *grpptr = m_pGroup;
-	unsigned char i = 0;
-
-	if (MDGroup_GetGroupCount() == 0)
-		return 0;
-	if (MDGroup_NoDiscName())
-		i++;
-	for (; grpptr != NULL; grpptr = grpptr->pNext, i++) {
-		if (Track >= grpptr->FirstTrNo && Track <= grpptr->LastTrNo)
-			return i;
-	}
-	return 0;
-}
-
-/* Returns the first group that starts after track Track, 100 if none. */
-int MDGroup_GetPostGroupNo(int Track)
-{
-	GROUPINFO *grpptr = m_pGroup;
-	GROUPINFO *prvptr;
-	unsigned char i = 0;
-
-	if (MDGroup_GetGroupCount() == 0)
-		return 0;
-	if (MDGroup_NoDiscName())
-		i++;
-	for (prvptr = grpptr; grpptr != NULL; i++) {
-		if (prvptr == grpptr) {
-			if (Track < grpptr->FirstTrNo)
-				return i;
-			grpptr = grpptr->pNext;
-		} else {
-			if (Track < grpptr->FirstTrNo)
-				return i;
-			grpptr = grpptr->pNext;
-			prvptr = prvptr->pNext;
-		}
-	}
-	return 100;
 }
 
 /* Moves group Index to its place in the order of the first tracks; groups without tracks go last. */
@@ -536,13 +463,13 @@ int MDGroup_SortGroup(int Index)
 	}
 
 	prvptr = grpptr = m_pGroup;
-	if (target->FirstTrNo == -1) {
+	if (target->FirstTrNo == MD_NO_TRACK) {
 		while (grpptr->pNext != NULL)
 			grpptr = grpptr->pNext;
 		grpptr->pNext = target;
 	} else {
 		for (; grpptr != NULL;) {
-			if (target->FirstTrNo < grpptr->FirstTrNo || grpptr->FirstTrNo == -1) {
+			if (target->FirstTrNo < grpptr->FirstTrNo || grpptr->FirstTrNo == MD_NO_TRACK) {
 				target->pNext = grpptr;
 				if (prvptr == grpptr)
 					m_pGroup = target;
@@ -563,7 +490,7 @@ int MDGroup_SortGroup(int Index)
 	return 1;
 }
 
-/* Adds track Track to group Index: Mode -1 extends the group by one track before it, -2 by one after it. */
+/* Adds track Track to group Index: Mode MD_FIRST_TRACK extends the group by one track before it, MD_LAST_TRACK by one after it. */
 int MDGroup_AddTrack(int Index, int Track, char Mode)
 {
 	GROUPINFO *grpptr = m_pGroup;
@@ -574,22 +501,22 @@ int MDGroup_AddTrack(int Index, int Track, char Mode)
 	assert(Index > 0);
 	for (i = MDGroup_NoDiscName(); i < Index && grpptr != NULL; i++)
 		grpptr = grpptr->pNext;
-	if (grpptr->FirstTrNo == -1 || grpptr->LastTrNo == -1) {
+	if (grpptr->FirstTrNo == MD_NO_TRACK || grpptr->LastTrNo == MD_NO_TRACK) {
 		grpptr->FirstTrNo = Track;
 		grpptr->LastTrNo = Track;
 		MDGroup_SortGroup(Index);
 		return 1;
 	}
-	if (Mode == -1) {
+	if (Mode == MD_FIRST_TRACK) {
 		if (grpptr->FirstTrNo > 1)
 			grpptr->FirstTrNo--;
-	} else if (Mode == -2) {
+	} else if (Mode == MD_LAST_TRACK) {
 		grpptr->LastTrNo++;
 	}
 	return 1;
 }
 
-/* Removes a track from group Index: Mode -1 its first track, otherwise its last. */
+/* Removes a track from group Index: Mode MD_FIRST_TRACK its first track, otherwise its last. */
 int MDGroup_RemoveTrack(int Index, char Mode)
 {
 	GROUPINFO *grpptr = m_pGroup;
@@ -604,231 +531,15 @@ int MDGroup_RemoveTrack(int Index, char Mode)
 	for (; i < Index && grpptr != NULL; i++)
 		grpptr = grpptr->pNext;
 	if (grpptr->FirstTrNo == grpptr->LastTrNo) {
-		grpptr->FirstTrNo = grpptr->LastTrNo = -1;
+		grpptr->FirstTrNo = grpptr->LastTrNo = MD_NO_TRACK;
 		MDGroup_SortGroup(Index);
 		return 1;
 	}
 	if (grpptr->FirstTrNo < grpptr->LastTrNo) {
-		if (Mode == -1)
+		if (Mode == MD_FIRST_TRACK)
 			grpptr->FirstTrNo++;
 		else
 			grpptr->LastTrNo--;
-	}
-	return 1;
-}
-
-void MDGroup_GetDiscName(char *DiscName, int bName)
-{
-	if (MDGroup_NoDiscName())
-		strcpy(DiscName, "");
-	else
-		MDGroup_GetGroupName(DiscName, 0, bName);
-}
-
-void MDGroup_GetGroupName(char *GroupName, int Index, int bName)
-{
-	GROUPINFO *grpptr = m_pGroup;
-	int i, len;
-
-	if (Index > 0 && MDGroup_GetGroupCount() == 0) {
-		strcpy(GroupName, "");
-		return;
-	}
-	for (i = MDGroup_NoDiscName(); i < Index && grpptr != NULL; i++)
-		grpptr = grpptr->pNext;
-	if (bName) {
-		if (grpptr->Name != NULL) {
-			len = strlen(grpptr->Name);
-			strncpy(GroupName, grpptr->Name, len);
-			GroupName[len] = '\0';
-		} else
-			strcpy(GroupName, "");
-	} else {
-		if (grpptr->Name2 != NULL) {
-			len = strlen(grpptr->Name2);
-			strncpy(GroupName, grpptr->Name2, len);
-			GroupName[len] = '\0';
-		} else
-			strcpy(GroupName, "");
-	}
-}
-
-int MDGroup_PutDiscName(char *DiscName, int bName)
-{
-	GROUPINFO *grpptr;
-	int len;
-
-	len = strlen(DiscName);
-	if (len >= MD_DISCNAME_MAX)
-		return 0;
-	if (MDGroup_NoDiscName()) {
-		if (len > 0) {
-			grpptr = malloc(sizeof(GROUPINFO));
-			grpptr->LastTrNo = 0;
-			grpptr->FirstTrNo = 0;
-			grpptr->Name = NULL;
-			grpptr->Name2 = NULL;
-			grpptr->pNext = NULL;
-			if (bName) {
-				grpptr->Name = malloc(len + 1);
-				if (grpptr->Name == NULL)
-					return 0;
-				strncpy(grpptr->Name, DiscName, len);
-				grpptr->Name[len] = '\0';
-			} else {
-				grpptr->Name2 = malloc(len + 1);
-				if (grpptr->Name2 == NULL)
-					return 0;
-				strncpy(grpptr->Name2, DiscName, len);
-				grpptr->Name2[len] = '\0';
-			}
-			if (m_pGroup != NULL)
-				grpptr->pNext = m_pGroup;
-			m_pGroup = grpptr;
-			m_PartNum++;
-		}
-	} else {
-		MDGroup_PutGroupName(DiscName, 0, bName);
-	}
-	return 1;
-}
-
-void MDGroup_PutGroupName(char *GroupName, int Index, int bName)
-{
-	GROUPINFO *grpptr = m_pGroup;
-	int i, len;
-
-	if (Index > 0 && MDGroup_GetGroupCount() == 0)
-		return;
-	for (i = MDGroup_NoDiscName(); i < Index && grpptr != NULL; i++)
-		grpptr = grpptr->pNext;
-	if (bName) {
-		if (grpptr->Name != NULL) {
-			free(grpptr->Name);
-			grpptr->Name = NULL;
-		}
-		len = strlen(GroupName);
-		if (len > 0) {
-			grpptr->Name = malloc(len + 1);
-			strncpy(grpptr->Name, GroupName, len);
-			grpptr->Name[len] = '\0';
-		}
-	} else {
-		if (grpptr->Name2 != NULL) {
-			free(grpptr->Name2);
-			grpptr->Name2 = NULL;
-		}
-		len = strlen(GroupName);
-		if (len > 0) {
-			grpptr->Name2 = malloc(len + 1);
-			strncpy(grpptr->Name2, GroupName, len);
-			grpptr->Name2[len] = '\0';
-		}
-	}
-}
-
-/* Appends an empty group. */
-int MDGroup_CreateGroup(void)
-{
-	GROUPINFO *grpptr = m_pGroup;
-
-	if (MDGroup_GetGroupCount() >= 99)
-		return 0;
-	if (m_pGroup == NULL) {
-		m_pGroup = malloc(sizeof(GROUPINFO));
-		grpptr = m_pGroup;
-	} else {
-		while (grpptr->pNext != NULL)
-			grpptr = grpptr->pNext;
-		grpptr->pNext = malloc(sizeof(GROUPINFO));
-		grpptr = grpptr->pNext;
-	}
-	grpptr->FirstTrNo = -1;
-	grpptr->LastTrNo = -1;
-	grpptr->Name = NULL;
-	grpptr->Name2 = NULL;
-	grpptr->pNext = NULL;
-	m_PartNum++;
-	return 1;
-}
-
-int MDGroup_DeleteGroup(int Index)
-{
-	GROUPINFO *grpptr = m_pGroup;
-	GROUPINFO *target;
-	int i;
-
-	assert(Index > 0);
-	if (MDGroup_GetGroupCount() == 0)
-		return 0;
-	i = 0;
-	if (MDGroup_NoDiscName())
-		i++;
-	if (Index == 1) {
-		if (MDGroup_NoDiscName()) {
-			target = grpptr;
-			m_pGroup = target->pNext;
-		} else {
-			target = m_pGroup->pNext;
-			m_pGroup->pNext = target->pNext;
-		}
-	} else {
-		for (; i < Index - 1 && grpptr != NULL; i++)
-			grpptr = grpptr->pNext;
-		target = grpptr->pNext;
-		grpptr->pNext = target->pNext;
-	}
-	if (target->Name != NULL)
-		free(target->Name);
-	if (target->Name2 != NULL)
-		free(target->Name2);
-	if (target != NULL)
-		free(target);
-	if (m_PartNum != 0)
-		m_PartNum--;
-	return 1;
-}
-
-/* Moves the tracks of groups Index to EndIndex - 1 Num tracks towards the start of the disc. */
-int MDGroup_ForwardGroup(int Index, int EndIndex, int Num)
-{
-	GROUPINFO *grpptr = m_pGroup;
-	int i;
-
-	if (MDGroup_GetGroupCount() == 0)
-		return 1;
-	for (i = MDGroup_NoDiscName(); i < Index && grpptr != NULL; i++)
-		grpptr = grpptr->pNext;
-	for (; i < EndIndex && grpptr != NULL; i++) {
-		if (grpptr->FirstTrNo == -1)
-			return 1;
-		grpptr->FirstTrNo -= Num;
-		grpptr->LastTrNo -= Num;
-		assert(grpptr->FirstTrNo > 0);
-		assert(grpptr->LastTrNo > 0);
-		grpptr = grpptr->pNext;
-	}
-	return 1;
-}
-
-/* Moves the tracks of groups Index to EndIndex - 1 Num tracks towards the end of the disc. */
-int MDGroup_BackwardGroup(int Index, int EndIndex, int Num)
-{
-	GROUPINFO *grpptr = m_pGroup;
-	int i;
-
-	if (MDGroup_GetGroupCount() == 0)
-		return 1;
-	for (i = MDGroup_NoDiscName(); i < Index && grpptr != NULL; i++)
-		grpptr = grpptr->pNext;
-	for (; i < EndIndex && grpptr != NULL; i++) {
-		if (grpptr->FirstTrNo == -1)
-			return 1;
-		grpptr->FirstTrNo += Num;
-		grpptr->LastTrNo += Num;
-		assert(grpptr->FirstTrNo < m_TrackNum + 1);
-		assert(grpptr->LastTrNo < m_TrackNum + 1);
-		grpptr = grpptr->pNext;
 	}
 	return 1;
 }
@@ -852,7 +563,7 @@ char *MDGroup_GetGroupDiscName(void)
 		return "";
 	}
 	do {
-		if (grpptr->FirstTrNo == -1) {
+		if (grpptr->FirstTrNo == MD_NO_TRACK) {
 			if (grpptr->Name != NULL)
 				sprintf(buf, ";%s//", grpptr->Name);
 			else
@@ -874,7 +585,6 @@ char *MDGroup_GetGroupDiscName(void)
 		len += strlen(buf);
 		if (len >= MD_DISCNAME_MAX)
 			break;
-		n = strlen(buf);
 		if (grpptr->pNext == NULL)
 			break;
 		grpptr = grpptr->pNext;
@@ -904,7 +614,7 @@ char *MDGroup_GetGroupDiscName2(void)
 		return "";
 	}
 	do {
-		if (grpptr->FirstTrNo == -1) {
+		if (grpptr->FirstTrNo == MD_NO_TRACK) {
 			if (grpptr->Name2 != NULL)
 				sprintf(buf, ";%s//", grpptr->Name2);
 			else
@@ -924,7 +634,6 @@ char *MDGroup_GetGroupDiscName2(void)
 		}
 		strncpy(&work[len], buf, strlen(buf));
 		len += strlen(buf);
-		n = strlen(buf);
 		if (grpptr->pNext == NULL)
 			break;
 		grpptr = grpptr->pNext;

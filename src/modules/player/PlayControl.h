@@ -18,30 +18,23 @@ public:
 
 	int InitInstance(int dspFd);
 	int ExitInstance();
-	int MainLoop();
-	int GetCdvdstatFd();
-	int GetDspFd();
 	int ExecCommand(int argc, void **argv);
 
 private:
-	int RippingStart(int mode, char *path);
-	void RippingGetStat(int *state, int *track, int *percent);
-	void RippingCancel();
+	void UnitCommand(int unit, int command, int arg);
+	int StartPlayers();
+	int StartRipping();
+	void SetPrefs(int quality, int repeat, int shuffle);
+	void LoadPrefs();
+	void SavePrefs();
 	int CdpCommand(int command, int arg);
-	int HdpCommand(int command, int arg);
 	int JukeboxCommand(int command, int arg);
-	CDP_STATS *GetCdpCommAddr();
-	CDRIP *GetCdripCommAddr();
-	HDP_COMMON *GetHdpCommAddr();
-	void GetLevelL(int mode, int *level);
-	void GetLevelR(int mode, int *level);
-	int SetLevelMeter(int mode, int level);
+	int GetMeter(int mode, int peak);
 
 	int m_cdvdstatFd; /* /dev/ps2cdvdstat */
 	int m_dspFd;
 	int m_repeat; /* the preferences of /opt1/MusicCh/.pref, with gHdpCommon.quality */
 	int m_shuffle;
-	int m_ripAll; /* passed to CdRippingStart */
 };
 
 #endif

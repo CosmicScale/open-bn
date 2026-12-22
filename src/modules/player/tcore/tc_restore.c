@@ -618,7 +618,7 @@ static tc_result_t make_master_and_backup(char *master_path, char *backup_path, 
 	}
 	result = make_backup(backup_path, data, size, st.st_ino);
 	if (result != TC_OK) {
-		write_log(TC_LOG_ERR, "%s(): Failed to make backup(%d). [%d]", __FUNCTION__, backup_path, result);
+		write_log(TC_LOG_ERR, "%s(): Failed to make backup(%s). [%d]", __FUNCTION__, backup_path, result);
 		return result;
 	}
 	return TC_OK;

@@ -33,6 +33,5 @@ int SonyUsbGetDeviceName(int index, int *device);
 int SonyUsbControlSend(int fd, u_char request, void *data, u_short length);
 int SonyUsbControlRecive(int fd, u_char request, void *data, u_short length);
 int SonyUsbDataSend(int fd, u_char *data, int size);
-int NwwmGetProductId(int fd, u_short *product_id);
 
 #endif /* SONYUSB_H */

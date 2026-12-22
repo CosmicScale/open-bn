@@ -1496,15 +1496,13 @@ void mqtPrintDataReferenceAtom(MqtDataReferenceAtom *atom)
 	printf("NumberOfEntries:%d\n", atom->NumberOfEntries);
 	for (i = 0; i < atom->NumberOfEntries; i++) {
 		dr = &atom->DataReference[i];
-		if (dr != NULL) {
-			printf("<Data Reference[i]>\n");
-			printf("type:");
-			MQT_PRINT_TYPE(dr->drh.Type);
-			printf(" size:%ld\n", dr->drh.Size);
-			printf("Version:%d\n", dr->drh.Version);
-			printf("Flags:");
-			bytendump(dr->drh.Flags, 3);
-		}
+		printf("<Data Reference[i]>\n");
+		printf("type:");
+		MQT_PRINT_TYPE(dr->drh.Type);
+		printf(" size:%ld\n", dr->drh.Size);
+		printf("Version:%d\n", dr->drh.Version);
+		printf("Flags:");
+		bytendump(dr->drh.Flags, 3);
 	}
 }
 

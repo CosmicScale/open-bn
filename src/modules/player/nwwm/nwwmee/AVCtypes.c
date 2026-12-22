@@ -271,7 +271,7 @@ BOOL AVCCom_Recv(AVCCom *com, int fd)
 	}
 	ret = TRUE;
 	if (com->dtnum != 0 && (WORD)received > AVC_HEADER_SIZE + com->opnum) {
-		if ((WORD)received < AVC_HEADER_SIZE + com->opnum || com->opnum < 4) {
+		if (com->opnum < 4) {
 			return FALSE;
 		}
 		if (com->dtnum < AVC_WORD(frame + AVC_HEADER_SIZE + com->opnum - 4)) {

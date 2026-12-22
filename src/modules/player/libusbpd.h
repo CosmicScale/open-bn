@@ -55,22 +55,31 @@ typedef struct {
 	/* 0x14 */ int bitrate; /* in kbps */
 	/* 0x18 */ int groups; /* the length in sound groups, scaled by the codec */
 	/* 0x1C */ int length;     /* in milliseconds */
-	/* 0x20 */ unsigned char unk_20[0x50];
+	/* 0x20 */ unsigned char reserved[0x50];
 } PD_TRACK_INFO; /* size = 0x70 */
 
-int GetPDtype(void);
-int ScanPD(int index, int flags);
+/* The usage rule of the ripped tracks. */
+#define RIPPING_USAGE_RULE "/opt0/bn/openmg/ripping.tur"
+
+/* What PDGetTracks and PDGetMediaStatus return without a disc, besides -1 without a device. */
+#define PD_NO_DISC (-4)
+#define PD_CONNECTING (-8) /* the disc does not answer yet */
+
+/* The check-out and check-in errors of the player, among those of the core (tc_result_t). */
+#define PD_ERR_TOO_SHORT (-405)
+#define PD_ERR_WRITE_PROTECTED (-407)
+
 int OpenMGInit(void);
 int OpenMGFin(void);
 int CheckoutToPDStart(char *path, char *usageRule, PD_TRACK_NAME *name, PD_CHECKOUT_INFO *work, void *id,
     unsigned int *total);
-int CheckoutToPDProgress(PD_CHECKOUT_INFO *work, void *id, unsigned int *step);
-int CheckoutToPDEnd(PD_CHECKOUT_INFO *work, PD_TRACK_NAME *name, void *id, int cancel);
-int CheckinFromPD(int count, char **titles, int *tracks);
+int CheckoutToPDProgress(unsigned int *step);
+int CheckoutToPDEnd(PD_CHECKOUT_INFO *work, void *id, int cancel);
+int CheckinFromPD(int count, int *tracks);
 int PcmToMQTStart(char *src, char *dst, int mode, int stereo, unsigned int *total, unsigned int *done);
 int PcmToMQTProgress(unsigned int *total, unsigned int *done);
 int PcmToMQTEnd(int cancel);
-int MQTtoPCMStart(char *path, char *keyPath, int *blockSize);
+int MQTtoPCMStart(char *path, char *usageRule, int *blockSize);
 int MQTtoPCMProgress(int seek, int ms, unsigned char *buf, unsigned int *size);
 int MQTtoPCMEnd(void);
 int PDAllDelete(void);
@@ -79,13 +88,10 @@ int PDGetTracks(int scan);
 int PDGetMediaStatus(int scan);
 int MQTGetRightInfo(char *path, char *usageRule, tc_right_status_t *right);
 int MQTGetATRAC3Info(char *path, tc_audio_info_t *info);
-int MQTGetRequireBufferSize(char *path);
 int PDGetTrackName(char *name, int *track, int kind, int scan);
 int PDGetArtistName(char *name, int *track, int kind, int scan);
 int PDGetType(int scan);
-int PDGetFreeArea(int scan);
 int PDGetTrackInfo(PD_TRACK_INFO *info, int *track, int scan);
-void GetHalfString(char *dst, char *src);
 
 #ifdef __cplusplus
 }

@@ -137,10 +137,7 @@ tc_bool_t ri_evaluate_rule(u_char *p_cond, size_t cond_siz, rule_params_set_t *p
 			p_rp->size = sizeof(p_rp->data.value);
 			p_rp_param0 = ELM_TO_RP(*--sp);
 			p_rp_param1 = ELM_TO_RP(tos);
-			if (ntohl(*s) == UR_IN)
-				datawidth = 8;
-			else
-				datawidth = 8;
+			datawidth = 8;
 			for (i = 0; i < p_rp_param0->size / datawidth; i++) {
 				/* compare one entry */
 				r = memcmp(p_rp_param0->data.p_str + i * datawidth, p_rp_param1->data.p_str, datawidth);

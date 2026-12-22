@@ -11,13 +11,16 @@
 
 #include "write_log.h"
 
+#define DES_BLOCK 8 /* bytes, of a block and of the key */
+#define KEY_FACTOR 13
+
 /* Derives the DES key from the len bytes of src. */
 void make_logkey(const unsigned char *src, unsigned int len, unsigned char *key)
 {
 	unsigned int i;
 
 	for (i = 0; i < len; i++)
-		key[i] = src[i] * 13;
+		key[i] = src[i] * KEY_FACTOR;
 }
 
 static char to_char(int nibble)
@@ -39,58 +42,25 @@ void hex_enc(const unsigned char *src, unsigned int len, char *dst)
 	dst[i * 2] = '\0';
 }
 
-void write_log(int level, const char *format, ...)
+void write_log(tc_log_priority_t level, const char *format, ...)
 {
 	char buf[2048];
-	unsigned char key[8];
-	unsigned int size, len;
+	unsigned char key[DES_BLOCK];
+	unsigned int len;
 	char *hex;
-	int priority;
 	va_list ap;
 	const char *ident = "T-Core"; /* openlog() keeps the pointer: a literal outlives the call */
 
 	va_start(ap, format);
-	switch (level) {
-	case 0:
-		priority = LOG_EMERG;
-		break;
-	case 1:
-		priority = LOG_ALERT;
-		break;
-	case 2:
-		priority = LOG_CRIT;
-		break;
-	case 3:
-		priority = LOG_ERR;
-		break;
-	case 4:
-		priority = LOG_WARNING;
-		break;
-	case 5:
-		priority = LOG_NOTICE;
-		break;
-	case 6:
-		priority = LOG_INFO;
-		break;
-	case 7:
-	default:
-		priority = LOG_DEBUG;
-		break;
-	}
 	vsprintf(buf, format, ap);
-	size = strlen(buf);
-	/* DES works on 8-byte blocks */
-	if (size % 8 != 0)
-		len = size + (8 - size % 8);
-	else
-		len = size;
-	make_logkey("amatako!", 8, key);
+	len = (strlen(buf) + DES_BLOCK - 1) / DES_BLOCK * DES_BLOCK;
+	make_logkey("amatako!", sizeof(key), key);
 	tc_enc_des_cbc(key, buf, len);
 	hex = malloc(len * 2 + 1);
 	if (hex != NULL) {
 		hex_enc(buf, len, hex);
 		openlog(ident, LOG_PID | LOG_CONS, LOG_USER);
-		syslog(priority, "%s", hex);
+		syslog(level <= LOG_DEBUG ? level : LOG_DEBUG, "%s", hex);
 		free(hex);
 	}
 	closelog();

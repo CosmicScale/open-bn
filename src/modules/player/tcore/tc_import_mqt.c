@@ -425,7 +425,6 @@ tc_result_t mqt_conv_enc_at3_to_mqt(int enc_fd, mqt_stsd_t *stsd, int mqt_fd, in
 		line = __LINE__;
 		goto dispose;
 	}
-	size = 4;
 	if (tc_write_mqt_uint32(mqt_fd, MQT_TYPE_MDAT) != size) {
 		result = TC_ERR_MQT_IO;
 		line = __LINE__;

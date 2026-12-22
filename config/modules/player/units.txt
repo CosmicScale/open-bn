@@ -9,12 +9,11 @@ src/modules/player/PlayControl.cpp | -fno-exceptions
 src/modules/player/cdp_common.c | -fno-common
 src/modules/player/cdp_commandfunc.c | -fno-common
 src/modules/player/cdp_comsubfunc.c | -fno-common
-src/modules/player/cdp_control.c
-src/modules/player/cdp_daread.c | -fno-common
 src/modules/player/cdp_playfunc.c | -fno-common
 src/modules/player/cdp_playthread.c | -fno-common
 src/modules/player/cdp_tocread.c | -fno-common
 src/modules/player/libcdp.c
+src/modules/player/player_queue.c | -fno-common
 src/modules/player/cdr_func.c | -fno-common
 src/modules/player/dsp_write.c | -fno-common
 src/modules/player/fft.c

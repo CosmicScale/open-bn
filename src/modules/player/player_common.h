@@ -1,24 +1,51 @@
 /*
- * What the CD player and the HDD player share: their error codes and the binary-coded decimal of their times.
+ * What the CD player and the HDD player share: the queues of their commands and the binary-coded decimal of their times.
  */
 
 #ifndef PLAYER_COMMON_H
 #define PLAYER_COMMON_H
 
-/* The error codes of CDP_STATS.error and HDP_COMMON.error. */
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* The kinds of command (PLAYER_COMMAND.type). */
 enum {
-	CDP_ERROR_SEEK = 0x9902,         /* the stream did not restart at a track */
-	CDP_ERROR_LAST_TRACK = 0x9903,   /* the end of the play list */
-	CDP_ERROR_DISC_CHANGED = 0x9909, /* the disc changed while the player was not stopped */
-	CDP_ERROR_NO_TRACK = 0x990A,     /* the entry of the play list has no track */
-	CDP_ERROR_FIRST_TRACK = 0x990B,  /* rewind past the start of the play list */
-	CDP_ERROR_DISC_END = 0x990C,     /* fast forward to the end of the disc */
-	CDP_ERROR_CLOSED = 0x990D,       /* the player is not open */
-	CDP_ERROR_PARAM = 0x990E,        /* a parameter of the command is out of range */
+	PLAYER_TYPE_PLAY,        /* command is a CDP_CMD_* or HDP_CMD_* */
+	PLAYER_TYPE_PLAY_MODE,   /* command is a CDP_PLAY_* or HDP_LIST_* */
+	PLAYER_TYPE_REPEAT_MODE, /* command is a CDP_REPEAT_* or HDP_PLAY_* */
 };
+
+typedef struct {
+	int type;
+	int command;
+	int param;
+} PLAYER_COMMAND;
+
+#define PLAYER_QUEUE_SIZE 10
+
+/* A ring of commands. */
+typedef struct {
+	PLAYER_COMMAND entry[PLAYER_QUEUE_SIZE];
+	int read; /* the oldest entry */
+	int count;
+} PLAYER_QUEUE;
+
+/* The errors of the functions that queue a command. */
+#define PLAYER_ERR_QUEUE (-3) /* the queue is full or refused the command */
+#define PLAYER_ERR_PARAM (-4) /* the command is out of range */
+
+/* player_queue.c */
+void PlayerQueueInit(PLAYER_QUEUE *queue);
+int PlayerQueuePut(PLAYER_QUEUE *queue, int type, int command, int param);
+int PlayerQueueGet(PLAYER_QUEUE *queue, PLAYER_COMMAND *command);
 
 /* Binary-coded decimal. */
 #define btoi(b) ((b) / 16 * 10 + (b) % 16)
 #define itob(i) ((i) / 10 * 16 + (i) % 10)
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

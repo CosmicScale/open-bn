@@ -416,7 +416,6 @@ static int i_conv_cert(u_int8_t *dest, const u_int8_t *src, u_int32_t entity_id,
 	}
 
 	/* The atom: its header, the version and flags, the number of entities and the certificate entry. */
-	n_cert = I_ALIGN4(sz);
 	i_set_uint32(I_ALIGN4(sz) + 16, dest);
 	dest += 4;
 	i_set_uint32(ATOM_CERT, dest);

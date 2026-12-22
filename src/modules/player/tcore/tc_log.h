@@ -21,6 +21,6 @@ typedef enum {
 #define TC_BOOL_LOG_FORMAT "%s() tc_bool_t = [%d] line = [%d]"
 
 /* Writes a message to the encrypted log (write_log.c). */
-void write_log(tc_log_priority_t priority, const char *format, ...);
+void write_log(tc_log_priority_t priority, const char *format, ...) __attribute__((format(printf, 2, 3)));
 
 #endif /* TC_LOG_H */

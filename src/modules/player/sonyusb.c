@@ -42,11 +42,6 @@ int SonyUsbClose(int fd)
 	return 1;
 }
 
-static int GetDescriptor(int fd, void *descriptor)
-{
-	return ioctl(fd, SONYUSB_IOCTL_GET_DESCRIPTOR, descriptor);
-}
-
 static int NwwmGetConnectInfo(u_char *info)
 {
 	char path[16];
@@ -144,13 +139,4 @@ int SonyUsbDataSend(int fd, u_char *data, int size)
 		}
 	}
 	return sent == size;
-}
-
-int NwwmGetProductId(int fd, u_short *product_id)
-{
-	u_short descriptor[16];
-
-	GetDescriptor(fd, descriptor);
-	*product_id = descriptor[5];
-	return 1;
 }

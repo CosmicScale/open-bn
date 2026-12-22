@@ -1,5 +1,5 @@
 /* The player thread of the HDD player: opens the track (PCM, or OpenMG MQT decoded to PCM), reads it into the
-   audio output, and follows the status the commands set. */
+   audio output, and follows the state the commands set. And the thread that compresses the tracks. */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,745 +12,572 @@
 #include "dsp_write.h"
 #include "libdatabase.h"
 
-/* debug trace of the HDD player, empty in the release build */
-#define HDP_DPRINTF(args) do { } while (0)
+#define READ_BLOCK (8 * CD_FRAMESIZE_RAW) /* what the thread gives the audio output at a time */
+#define PCM_BUFFER_SIZE 0x48000
+#define READ_BLOCKS (PCM_BUFFER_SIZE / READ_BLOCK) /* what it reads of a PCM file at a time */
 
-static int iPos = 0;
-static int sSeekPoint = -1;
-static int readBufSize = 0x4980;
-static int nread = 0;
-static int isize = 0;
-static int iblock = 0;
-static int totalnread = 0;
-static int readBlockSize = 4;
-static int at3blocksize = 0;
-static int sMqtOpenFlag = 0; /* the track is an MQT file decoded by MQTtoPCM */
-static int vpufd = -1;
-static int sMqtms = 0;
-static int at3rest = 0;
+#define MQT_PARTS 8          /* a decoded MQT block goes to the audio output in this many parts */
+#define PCM_BYTES_PER_MS 176 /* the bytes of a millisecond of PCM, rounded down */
+#define MS_PER_CD_FRAME 13   /* the milliseconds of a CD frame (1/75 s), rounded down */
 
-static int GetTimeFlag;
-static int v;
-static unsigned char outbuf[0x48000] __attribute__((aligned(64)));
+#define OMG_WAIT_TRIES 1000 /* of 0.1 ms, until the OpenMG library is open */
 
-static void hdpFileRead(void);
-static int StatusControl(int *step, int *mode);
+/* The modes of the player thread. */
+enum {
+	MODE_PLAY,
+	MODE_SEARCH, /* fast forward or rewind */
+};
 
-/* Opens the track at playIndex: 1 past the end of the list, 2 a PCM file, 0 otherwise. */
-static int hdpFileOpen(int reset)
+/* The steps of MODE_PLAY. */
+enum {
+	STEP_OPEN,
+	STEP_READY,
+	STEP_FIRST_READ,
+	STEP_PLAY,
+	STEP_ENDED, /* the track of HDP_PLAY_SHUFFLE has ended */
+};
+
+/* What FileOpen returns. */
+enum {
+	FILE_OPENED,     /* or already open */
+	FILE_NONE,       /* past the end of the list, or not readable */
+	FILE_MISSING,    /* there is nothing to read: the player goes on with the next track */
+	FILE_PCM_OPENED,
+};
+
+/* What is left of the file when StopPlaying stops, besides the position. */
+enum {
+	STOP_CLOSE,
+	STOP_PAUSE,
+	STOP_ENDED, /* the end of the track: waits for the audio output to play it */
+};
+
+static unsigned char pcmBuffer[PCM_BUFFER_SIZE] __attribute__((aligned(64)));
+static int bytesLeft = 0;    /* of the PCM file in pcmBuffer, still to be given to the audio output */
+static int resumeFrame = -1; /* the CD frame where play goes on after a pause, or -1 */
+static int keepFile = 0;     /* play goes on in the open file: after a pause, fast forward or rewind */
+
+static int mqtOpen = 0;      /* the track is an MQT file decoded by MQTtoPCM */
+static int mqtBlockSize = 0; /* the size of a decoded block, in pcmBuffer */
+static int mqtPart = 1;      /* the next part of the block to give to the audio output, of MQT_PARTS */
+static int mqtBytesLeft = 0; /* of the block, still to be given to the audio output */
+static int mqtSeekMs = -1;   /* where the next block is, -1 after the one before */
+static int mqtPos = 0;       /* the position of play in bytes of PCM */
+
+/* Opens the track at playIndex and returns FILE_*. */
+static int FileOpen(void)
 {
-	int ret;
-	char buf[16];
 	FILE *fp;
 
-	ret = 0;
 	if (gHdpCommon.playIndex >= gHdpCommon.tocNum)
-		return 1;
-	if (gHdpCommon.fd == -1 && sMqtOpenFlag == 0) {
-		if (gHdpCommon.favorite == 0) {
-			database_getvalue(buf, sizeof(buf), gHdpCommon.playIndex, 0);
-			sprintf(gHdpCommon.pcmPath, "%s/track%02d.pcm", gHdpCommon.url, atoi(buf));
-			sprintf(gHdpCommon.mqtPath, "%s/track%02d.mqt", gHdpCommon.url, atoi(buf));
-			sprintf(gHdpCommon.mp3Path, "%s/track%03d.mp3", gHdpCommon.url, atoi(buf));
-			database_getvalue(buf, sizeof(buf), gHdpCommon.playIndex, 5);
-			gHdpCommon.trackSize = atoi(buf) / CD_FRAMESIZE_RAW;
-		} else {
-			database_getvalue(gHdpCommon.pcmPath, sizeof(gHdpCommon.pcmPath), gHdpCommon.playIndex, 4);
-			database_getvalue(buf, sizeof(buf), gHdpCommon.playIndex, 5);
-			gHdpCommon.trackSize = atoi(buf) / CD_FRAMESIZE_RAW;
-		}
-		isize = 0;
-		nread = 0;
-		totalnread = 0;
-		if ((gHdpCommon.fd = open(gHdpCommon.pcmPath, O_RDONLY)) == -1) {
-			printf("file open error:%s\n", gHdpCommon.pcmPath);
-			if ((fp = fopen(gHdpCommon.mqtPath, "rb")) != NULL) {
-				fclose(fp);
-				MQTtoPCMStart(gHdpCommon.mqtPath, "/opt0/bn/openmg/ripping.tur", &at3blocksize);
-				if (at3blocksize < 0) {
-					sMqtOpenFlag = 0;
-					return 1;
-				}
-				sMqtOpenFlag = 1;
-			}
-		} else {
-			ret = 2;
-			gHdpCommon.searchPos = 0;
-			sMqtOpenFlag = 0;
-			sSeekPoint = -1;
-		}
+		return FILE_NONE;
+	if (gHdpCommon.fd != -1 || mqtOpen)
+		return FILE_OPENED;
+	hdpSetTrackPaths(gHdpCommon.playIndex);
+	gHdpCommon.trackSize = gHdpCommon.toc[gHdpCommon.playIndex].size;
+	gHdpCommon.searchPos = 0;
+	resumeFrame = -1;
+	bytesLeft = 0;
+	gHdpCommon.fd = open(gHdpCommon.pcmPath, O_RDONLY);
+	if (gHdpCommon.fd != -1)
+		return FILE_PCM_OPENED;
+	fp = fopen(gHdpCommon.mqtPath, "rb");
+	if (fp == NULL) {
+		printf("file open error:%s\n", gHdpCommon.pcmPath);
+		return FILE_MISSING;
 	}
-	if (reset)
-		dspWriteBufferReset();
-	return ret;
+	fclose(fp);
+	if (MQTtoPCMStart(gHdpCommon.mqtPath, RIPPING_USAGE_RULE, &mqtBlockSize) != 0)
+		return FILE_NONE;
+	mqtOpen = 1;
+	mqtBytesLeft = 0;
+	mqtSeekMs = -1;
+	return FILE_OPENED;
 }
 
-static void hdpFileClose(void)
+static void FileClose(void)
 {
-	if (sMqtOpenFlag) {
-		dspWriteBufferResetZero(DSP_RESET_FADEOUT);
+	if (mqtOpen) {
+		dspResetWithFade(DSP_RESET_FADEOUT);
 		MQTtoPCMEnd();
-		sMqtOpenFlag = 0;
+		mqtOpen = 0;
 		hdpSetTocData();
 	} else if (gHdpCommon.fd != -1) {
 		close(gHdpCommon.fd);
 		gHdpCommon.fd = -1;
 	}
-	if (vpufd != -1) {
-		close(vpufd);
-		vpufd = -1;
-	}
-	iPos = 0;
+	mqtPos = 0;
 }
 
-void hdpStatusCondWait(void)
+void hdpWakePlayThread(void)
 {
 	pthread_mutex_lock(&hdpMutex);
-	pthread_cond_signal(&hdpStatusCond);
+	pthread_cond_signal(&hdpWakeCond);
 	pthread_mutex_unlock(&hdpMutex);
 }
 
-/* Wakes the player thread when the audio output has room for a read: a smaller read when the room is short. */
-void hdpWriteCondWait(int space)
+/* Wakes the player thread when the audio output has room for a read, unless the mutex is busy. */
+void hdpWakeForRoom(int space)
 {
-	if (sMqtOpenFlag != 0)
+	if (mqtOpen || space <= 2 * READ_BLOCK)
 		return;
-	if (space - readBufSize > readBufSize) {
-		readBufSize = 0x4980;
-		if (pthread_mutex_trylock(&hdpMutex) == 0) {
-			pthread_cond_signal(&hdpWriteCond);
-			pthread_mutex_unlock(&hdpMutex);
-		}
-	} else if (space - readBufSize * 2 > readBufSize) {
-		readBufSize = 0x24C0;
-		if (pthread_mutex_trylock(&hdpMutex) == 0) {
-			pthread_cond_signal(&hdpWriteCond);
-			pthread_mutex_unlock(&hdpMutex);
-		}
+	if (pthread_mutex_trylock(&hdpMutex) == 0) {
+		pthread_cond_signal(&hdpRoomCond);
+		pthread_mutex_unlock(&hdpMutex);
 	}
 }
 
-/* Sets startTime from the CD frames played, and the time of the playback to the same. */
-#define SET_TIME(frames) \
-	gHdpCommon.startTime.min = itob((frames) / CD_FRAMES / CD_SECS); \
-	gHdpCommon.startTime.sec = itob((frames) / CD_FRAMES % CD_SECS); \
-	gHdpCommon.startTime.frame = itob((frames) % CD_FRAMES); \
-	gHdpCommon.time.min = gHdpCommon.startTime.min; \
-	gHdpCommon.time.sec = gHdpCommon.startTime.sec; \
-	gHdpCommon.time.frame = gHdpCommon.startTime.frame
-
-/* Feeds the DSP writer with the next block of the track: an eighth of a decoded MQT block at a time, or a block
-   of the PCM file. At the end of the file closes it and moves to the next track. */
-static void hdpFileRead(void)
+/* Sets the time of play to seconds. */
+static void SetSeconds(int seconds)
 {
-	static int at3loop = 1;    /* the next eighth of the decoded block */
-	static unsigned char *ptr; /* the next block in the read buffer */
+	gHdpCommon.time.min = itob(seconds / CD_SECS);
+	gHdpCommon.time.sec = itob(seconds % CD_SECS);
+}
+
+/* Sets the position and the time of play from the bytes of PCM before it. */
+static void SetPosition(int bytes)
+{
+	gHdpCommon.position = bytes / CD_FRAMESIZE_RAW;
+	SetSeconds(gHdpCommon.position / CD_FRAMES);
+	gHdpCommon.time.frame = itob(gHdpCommon.position % CD_FRAMES);
+}
+
+/* Gives the audio output the next part of the decoded block of the MQT file, or decodes another block. */
+static void ReadMqt(void)
+{
+	int size = mqtBlockSize / MQT_PARTS;
 	unsigned int len;
-	int free;
-	int size;
 	int ret;
-	int blocks;
-	int color; /* the color of a list of favorites, 0 for a folder */
 
-	if (sMqtOpenFlag != 0) {
-		ret = dspGetFreeBuffer();
-		size = at3blocksize / 8;
-		if (size < ret) {
-			if (at3rest > 0) {
-				iPos += size;
-				gHdpCommon.position = iPos / CD_FRAMESIZE_RAW;
-				SET_TIME(gHdpCommon.position);
-				dspWriteBuffer(outbuf + size * at3loop, size);
-				at3rest -= size;
-				at3loop = at3rest <= 0 ? 1 : at3loop + 1;
-			} else {
-				len = at3blocksize;
-				if (sMqtms != 0) {
-					ret = MQTtoPCMProgress(1, sMqtms, outbuf, &len);
-					at3rest = len - len / 8;
-					iPos = sMqtms * 176 + len / 8;
-				} else {
-					ret = MQTtoPCMProgress(0, 0, outbuf, &len);
-					at3rest = len - len / 8;
-					iPos += len / 8;
-				}
-				sMqtms = 0;
-				gHdpCommon.position = iPos / CD_FRAMESIZE_RAW;
-				SET_TIME(gHdpCommon.position);
-				dspWriteBuffer(outbuf, len / 8);
-				if (ret != 0 || len == 0) {
-					hdpFileClose();
-					gHdpCommon.playIndex++;
-				}
-			}
-		}
-	} else {
-		blocks = readBlockSize;
-		if (nread == 0) {
-			isize = read(gHdpCommon.fd, gHdpCommon.readBuf, readBufSize * blocks);
-			iblock = isize / readBufSize;
-			ptr = gHdpCommon.readBuf;
-		}
-		if (isize > readBufSize) {
-			gHdpCommon.readSize = readBufSize;
-			isize -= readBufSize;
-		} else {
-			gHdpCommon.readSize = isize;
-		}
-		gHdpCommon.position =
-		    (lseek(gHdpCommon.fd, 0, SEEK_CUR) - ((iblock - nread) * readBufSize + readBufSize))
-		    / CD_FRAMESIZE_RAW;
-		nread++;
-		totalnread++;
-		if (nread == blocks)
-			nread = 0;
-		SET_TIME(gHdpCommon.position);
-		if (gHdpCommon.readSize != readBufSize) {
-			/* The end of the file. */
-			hdpFileClose();
-			if (gHdpCommon.playMode == 0) {
-				gHdpCommon.playIndex++;
-			} else if (gHdpCommon.playMode == 4 || gHdpCommon.playMode == 1) {
-				/* the play index stays where it is */
-			} else if (gHdpCommon.playMode == 2) {
-				if (++gHdpCommon.playIndex == gHdpCommon.tocNum)
-					gHdpCommon.playIndex = 1;
-			}
-			color = gHdpCommon.favorite;
-			if (color != 0)
-				gHdpCommon.favorite = color;
-			else
-				free = 0;
-		}
-		free = dspGetFreeBuffer();
-		size = dspGetBufferSize();
-		if (free < dspGetBufferSize() / 4) {
-			dspCondSignal();
-			pthread_mutex_lock(&hdpMutex);
-			pthread_cond_wait(&hdpWriteCond, &hdpMutex);
-			pthread_mutex_unlock(&hdpMutex);
-		}
-		dspWriteBuffer(ptr, gHdpCommon.readSize);
-		ptr += gHdpCommon.readSize;
+	if (dspGetFree() <= size) {
+		dspWakeWriter();
+		return;
+	}
+	if (mqtBytesLeft > 0) {
+		mqtPos += size;
+		SetPosition(mqtPos);
+		dspQueuePcm(pcmBuffer + size * mqtPart, size);
+		mqtBytesLeft -= size;
+		mqtPart++;
+		return;
+	}
+	len = mqtBlockSize;
+	ret = MQTtoPCMProgress(mqtSeekMs != -1, mqtSeekMs, pcmBuffer, &len);
+	if (mqtSeekMs != -1)
+		mqtPos = mqtSeekMs * PCM_BYTES_PER_MS;
+	mqtSeekMs = -1;
+	size = len / MQT_PARTS;
+	mqtBytesLeft = len - size;
+	mqtPart = 1;
+	mqtPos += size;
+	SetPosition(mqtPos);
+	dspQueuePcm(pcmBuffer, size);
+	if (ret != 0 || len == 0) {
+		FileClose();
+		gHdpCommon.playIndex++;
 	}
 }
 
-static int Playfunction(void)
+/* Moves playIndex to the track to play after the end of the current one. */
+static void NextTrack(void)
 {
-	if (gHdpCommon.threadState != HDP_STATE_PLAY) {
-		gHdpCommon.nowTime.track = gHdpCommon.startTime.track;
-		gHdpCommon.nowTime.min = gHdpCommon.time.min;
-		gHdpCommon.nowTime.sec = gHdpCommon.time.sec;
-		gHdpCommon.nowTime.frame = gHdpCommon.time.frame;
-		gHdpCommon.nowStartTime.track = gHdpCommon.startTime.track;
-		gHdpCommon.nowStartTime.min = gHdpCommon.startTime.min;
-		gHdpCommon.nowStartTime.sec = gHdpCommon.startTime.sec;
-		gHdpCommon.nowStartTime.frame = gHdpCommon.startTime.frame;
+	switch (gHdpCommon.playMode) {
+	case HDP_PLAY_IN_ORDER:
+		gHdpCommon.playIndex++;
+		break;
+	case HDP_PLAY_REPEAT_ALL:
+		if (++gHdpCommon.playIndex >= gHdpCommon.tocNum)
+			gHdpCommon.playIndex = 0;
+		break;
+	case HDP_PLAY_REPEAT_ONE:
+	case HDP_PLAY_SHUFFLE:
+		break;
 	}
-	gHdpCommon.threadState = HDP_STATE_PLAY;
-	gHdpCommon.status = HDP_STATE_NONE;
-	return 1;
 }
 
-static int StopFunction(int mode)
+/* Gives the audio output the next block of the PCM file, once it has room for it. */
+static void ReadPcm(void)
 {
-	isize = 0;
-	nread = 0;
-	totalnread = 0;
+	static unsigned char *block; /* the next one in pcmBuffer */
+	int size;
+
+	if (bytesLeft == 0) {
+		bytesLeft = read(gHdpCommon.fd, pcmBuffer, READ_BLOCK * READ_BLOCKS);
+		if (bytesLeft < 0)
+			bytesLeft = 0;
+		block = pcmBuffer;
+	}
+	size = bytesLeft < READ_BLOCK ? bytesLeft : READ_BLOCK;
+	SetPosition(lseek(gHdpCommon.fd, 0, SEEK_CUR) - bytesLeft);
+	bytesLeft -= size;
+	if (size < READ_BLOCK) {
+		/* the end of the file */
+		FileClose();
+		NextTrack();
+	}
+	if (dspGetFree() < dspGetBufferSize() / 4) {
+		dspWakeWriter();
+		pthread_mutex_lock(&hdpMutex);
+		pthread_cond_wait(&hdpRoomCond, &hdpMutex);
+		pthread_mutex_unlock(&hdpMutex);
+	}
+	dspQueuePcm(block, size);
+	block += size;
+}
+
+/* Gives the audio output the next block of the track. At the end of the file closes it and moves to the next track. */
+static void FileRead(void)
+{
+	if (mqtOpen)
+		ReadMqt();
+	else
+		ReadPcm();
+}
+
+/* Stops the sound; mode is STOP_*. */
+static void StopPlaying(int mode)
+{
+	bytesLeft = 0;
 	pthread_mutex_lock(&hdpMutex);
-	pthread_cond_signal(&hdpWriteCond);
+	pthread_cond_signal(&hdpRoomCond);
 	pthread_mutex_unlock(&hdpMutex);
 	if (gHdpCommon.threadState == HDP_STATE_PLAY) {
-		if (gHdpCommon.volumeSet == 1)
-			gHdpCommon.volumeSet = 0;
-		if ((mode == 2 && gHdpCommon.playMode == 4) || gHdpCommon.playIndex >= gHdpCommon.tocNum) {
+		if ((mode == STOP_ENDED && gHdpCommon.playMode == HDP_PLAY_SHUFFLE)
+		    || gHdpCommon.playIndex >= gHdpCommon.tocNum) {
 			pthread_mutex_lock(&hdpMutex);
-			pthread_cond_wait(&hdpStatusCond, &hdpMutex);
+			pthread_cond_wait(&hdpWakeCond, &hdpMutex);
 			pthread_mutex_unlock(&hdpMutex);
-			dspWriteBufferReset();
+			dspReset();
 		}
-		hdpSetDigitalOutDemute(0);
-		hdpDataClear();
-		if (mode == 0)
-			hdpFileClose();
-		if (gHdpCommon.streamStarted == 1) {
-			hdpSetDigitalOutDemute(0);
-			gHdpCommon.streamStarted = 0;
-		}
+		dspResetWithFade(DSP_RESET_FADEOUT);
+		if (mode == STOP_CLOSE)
+			FileClose();
 		if (gHdpCommon.position > 0)
-			sSeekPoint = gHdpCommon.position;
+			resumeFrame = gHdpCommon.position;
 	} else {
-		sSeekPoint = -1;
+		resumeFrame = -1;
 	}
 	gHdpCommon.position = 0;
-	return 1;
 }
 
-/* Carries out the play status: returns 1 to go on reading commands. */
-static int StatusControl(int *step, int *mode)
+/* Moves the position of fast forward or rewind by a second, to HDP_SEARCH_ENDED past an end of the track. */
+static void MoveSearch(int frames)
 {
-	static int pausemode = 0;
-	int ret;
-	int sec;
-	int cur;
-	int track;
-	unsigned int pos;
-	unsigned int size;
-	unsigned int frames;
+	int pos = gHdpCommon.searchPos;
 
-	ret = 0;
-	switch (gHdpCommon.status) {
+	if (pos == HDP_SEARCH_ENDED)
+		return;
+	if (pos == 0)
+		pos = mqtOpen ? gHdpCommon.position : lseek(gHdpCommon.fd, 0, SEEK_CUR) / CD_FRAMESIZE_RAW;
+	pos += frames;
+	if (pos > 0 && pos < (int)gHdpCommon.trackSize) {
+		gHdpCommon.searchPos = pos;
+		gHdpCommon.state = HDP_STATE_NONE;
+	} else {
+		gHdpCommon.searchPos = HDP_SEARCH_ENDED;
+	}
+}
+
+/* Carries out fast forward or rewind, a second at a time. */
+static void Search(void)
+{
+	int sec = btoi(gHdpCommon.time.min) * CD_SECS + btoi(gHdpCommon.time.sec);
+
+	keepFile = 1;
+	bytesLeft = 0;
+	if (gHdpCommon.state == HDP_STATE_REWIND) {
+		MoveSearch(-CD_FRAMES);
+		SetSeconds(gHdpCommon.searchPos == HDP_SEARCH_ENDED || sec == 0 ? 0 : sec - 1);
+		return;
+	}
+	MoveSearch(CD_FRAMES);
+	if (gHdpCommon.searchPos == HDP_SEARCH_ENDED)
+		return;
+	SetSeconds(sec + 1);
+	if ((sec + 1) * CD_FRAMES + btoi(gHdpCommon.time.frame) > gHdpCommon.trackSize
+	    && gHdpCommon.listMode == HDP_LIST_FOLDER && gHdpCommon.playMode == HDP_PLAY_REPEAT_ONE) {
+		gHdpCommon.state = HDP_STATE_STOP;
+		gHdpCommon.busy = 1;
+		hdpQueueInnerCommand(HDP_CMD_PLAY, gHdpCommon.playIndex + 1);
+	}
+}
+
+/*
+ * Carries out the state the commands ask for: sets the step and the mode of the thread. Returns 1 when the thread has
+ * something to play.
+ */
+static int UpdateState(int *step, int *mode)
+{
+	switch (gHdpCommon.state) {
 	case HDP_STATE_NONE:
-		if (gHdpCommon.threadState == HDP_STATE_PLAY) {
-			if (gHdpCommon.search == HDP_STATE_NONE)
-				ret = 1;
-			else
-				gHdpCommon.status = gHdpCommon.search;
-		}
-		break;
+		if (gHdpCommon.threadState != HDP_STATE_PLAY)
+			return 0;
+		if (gHdpCommon.search == HDP_STATE_NONE)
+			return 1;
+		gHdpCommon.state = gHdpCommon.search;
+		return 0;
 	case HDP_STATE_PLAY:
-		Playfunction();
-		*mode = 2;
-		if (pausemode) {
-			*step = 1;
-			if (sSeekPoint >= 0) {
-				lseek(gHdpCommon.fd, sSeekPoint * CD_FRAMESIZE_RAW, SEEK_SET);
-				sSeekPoint = -1;
+		gHdpCommon.threadState = HDP_STATE_PLAY;
+		gHdpCommon.state = HDP_STATE_NONE;
+		*mode = MODE_PLAY;
+		*step = STEP_OPEN;
+		if (keepFile) {
+			*step = STEP_READY;
+			if (resumeFrame >= 0) {
+				lseek(gHdpCommon.fd, resumeFrame * CD_FRAMESIZE_RAW, SEEK_SET);
+				resumeFrame = -1;
 			}
-			pausemode = 0;
-		} else {
-			*step = 0;
+			keepFile = 0;
 		}
-		ret = 1;
-		break;
+		return 1;
 	case HDP_STATE_PAUSE:
-		if (pausemode == 0 || pausemode == 2) {
-			pausemode = 1;
-			if (StopFunction(1) == 0)
-				break;
-		} else {
-			pausemode = 0;
-		}
-		gHdpCommon.subStatus = 0;
+		keepFile = 1;
+		StopPlaying(STOP_PAUSE);
+		gHdpCommon.busy = 0;
 		gHdpCommon.threadState = HDP_STATE_PAUSE;
-		gHdpCommon.status = HDP_STATE_NONE;
-		*step = 0;
-		break;
+		gHdpCommon.state = HDP_STATE_NONE;
+		*step = STEP_OPEN;
+		return 0;
 	case HDP_STATE_STOP:
-		pausemode = 0;
-		isize = 0;
-		nread = 0;
-		totalnread = 0;
-		if (StopFunction(*step == 5 ? 2 : 0)) {
-			gHdpCommon.subStatus = 0;
-			gHdpCommon.threadState = HDP_STATE_STOP;
-			gHdpCommon.status = HDP_STATE_NONE;
-			gHdpCommon.time.sec = 0;
-			gHdpCommon.time.min = 0;
-			gHdpCommon.time.frame = 0;
-			gHdpCommon.startTime.min = 0;
-			gHdpCommon.startTime.sec = 0;
-			gHdpCommon.startTime.frame = 0;
-			gHdpCommon.index = 1;
-			*step = 0;
-		}
-		break;
+		keepFile = 0;
+		StopPlaying(*step == STEP_ENDED ? STOP_ENDED : STOP_CLOSE);
+		hdpClearTime();
+		gHdpCommon.busy = 0;
+		gHdpCommon.threadState = HDP_STATE_STOP;
+		gHdpCommon.state = HDP_STATE_NONE;
+		*step = STEP_OPEN;
+		return 0;
 	case HDP_STATE_FORWARD:
-		pausemode = 2;
-		isize = 0;
-		nread = 0;
-		if (gHdpCommon.threadState == HDP_STATE_PLAY) {
-			if (gHdpCommon.searchPos != -1) {
-				if (gHdpCommon.searchPos == 0) {
-					if (sMqtOpenFlag)
-						gHdpCommon.searchPos = gHdpCommon.position;
-					else
-						gHdpCommon.searchPos =
-						    lseek(gHdpCommon.fd, 0, SEEK_CUR) / CD_FRAMESIZE_RAW;
-				}
-				if ((int)gHdpCommon.trackSize > gHdpCommon.searchPos + CD_FRAMES) {
-					gHdpCommon.searchPos += CD_FRAMES;
-					gHdpCommon.status = HDP_STATE_NONE;
-					if (gHdpCommon.volumeSet == 1)
-						gHdpCommon.volumeSet = 0;
-				} else {
-					gHdpCommon.searchPos = -1;
-				}
-			}
-			*mode = 3;
-		}
-		if (gHdpCommon.searchPos == -1) {
-			ret = 1;
-			break;
-		}
-		sec = btoi(gHdpCommon.startTime.min) * CD_SECS + btoi(gHdpCommon.startTime.sec) + 1;
-		gHdpCommon.startTime.min = itob(sec / CD_SECS);
-		gHdpCommon.startTime.sec = itob(sec % CD_SECS);
-		if (hdpGetTocInfNum(gHdpCommon.playIndex) == -1) {
-			gHdpCommon.error = CDP_ERROR_NO_TRACK;
-			if (gHdpCommon.commandId != -1)
-				hdpSetCommandResult(gHdpCommon.commandId, -1);
-			gHdpCommon.status = HDP_STATE_STOP;
-			gHdpCommon.subStatus = 1;
-			break;
-		}
-		GetTimeFlag = 0;
-		if (gHdpCommon.index != 0) {
-			sec = btoi(gHdpCommon.time.min) * CD_SECS + btoi(gHdpCommon.time.sec) + 1;
-			gHdpCommon.time.min = itob(sec / CD_SECS);
-			gHdpCommon.time.sec = itob(sec % CD_SECS);
-			frames =
-			    (btoi(gHdpCommon.startTime.min) * CD_SECS + btoi(gHdpCommon.startTime.sec)) * CD_FRAMES;
-			pos = (frames + btoi(gHdpCommon.startTime.frame)) * CD_FRAMESIZE_RAW;
-			if (sMqtOpenFlag) {
-				size = gHdpCommon.position;
-			} else {
-				cur = lseek(gHdpCommon.fd, 0, SEEK_CUR);
-				size = lseek(gHdpCommon.fd, 0, SEEK_END);
-				lseek(gHdpCommon.fd, cur, SEEK_SET);
-			}
-			if (size < pos) {
-				if (gHdpCommon.listMode == HDP_LIST_PROGRAM
-				    || gHdpCommon.listMode == HDP_LIST_SHUFFLE) {
-					GetTimeFlag = ret = 1;
-				} else {
-					switch (gHdpCommon.playMode) {
-					case 1:
-						gHdpCommon.status = HDP_STATE_STOP;
-						gHdpCommon.subStatus = 1;
-						hdpSetCommandInnerQueue(HDP_TYPE_PLAY, HDP_CMD_PLAY,
-						    gHdpCommon.playIndex + 1);
-						break;
-					case 0:
-						GetTimeFlag = 1;
-						break;
-					case 2:
-						GetTimeFlag = 1;
-						break;
-					}
-				}
-			}
-		} else {
-			GetTimeFlag = ret = 1;
-		}
-		ret = 1;
-		break;
 	case HDP_STATE_REWIND:
-		pausemode = 2;
-		isize = 0;
-		nread = 0;
-		if (gHdpCommon.threadState == HDP_STATE_PLAY) {
-			if (gHdpCommon.searchPos != -1) {
-				if (gHdpCommon.searchPos == 0) {
-					if (sMqtOpenFlag)
-						gHdpCommon.searchPos = gHdpCommon.position;
-					else
-						gHdpCommon.searchPos =
-						    lseek(gHdpCommon.fd, 0, SEEK_CUR) / CD_FRAMESIZE_RAW;
-				}
-				if (gHdpCommon.searchPos - CD_FRAMES > 0) {
-					gHdpCommon.searchPos -= CD_FRAMES;
-					gHdpCommon.status = HDP_STATE_NONE;
-					if (gHdpCommon.volumeSet == 1)
-						gHdpCommon.volumeSet = 0;
-				} else {
-					gHdpCommon.searchPos = -1;
-				}
-			}
-			*mode = 3;
-		}
-		sec = btoi(gHdpCommon.startTime.min) * CD_SECS + btoi(gHdpCommon.startTime.sec) - 1;
-		gHdpCommon.startTime.min = itob(sec / CD_SECS);
-		gHdpCommon.startTime.sec = itob(sec % CD_SECS);
-		if (gHdpCommon.index != 0) {
-			if (gHdpCommon.searchPos == -1) {
-				sec = 0;
-			} else {
-				sec = btoi(gHdpCommon.time.min) * CD_SECS + btoi(gHdpCommon.time.sec) - 1;
-				if (sec < 0)
-					sec = 0;
-			}
-			gHdpCommon.time.min = itob(sec / CD_SECS);
-			gHdpCommon.time.sec = itob(sec % CD_SECS);
-			GetTimeFlag = 0;
-			if (sec < 0) {
-				track = gHdpCommon.playList[gHdpCommon.playIndex];
-				hdpGetTocInfNum(gHdpCommon.playIndex);
-				if (track != 0) {
-					frames =
-					    (btoi(gHdpCommon.startTime.min) * CD_SECS + btoi(gHdpCommon.startTime.sec))
-					    * CD_FRAMES;
-					gHdpCommon.time.track = track;
-					frames /= CD_FRAMES;
-					gHdpCommon.time.min = itob(frames / CD_SECS);
-					gHdpCommon.time.sec = itob(frames % CD_SECS);
-				}
-			}
-		} else {
-			GetTimeFlag = ret = 1;
-		}
-		ret = 1;
-		break;
+		*mode = MODE_SEARCH;
+		Search();
+		return 1;
 	}
-	return ret;
+	return 0;
 }
 
-void hdpDataClear(void)
+/* Runs the step of MODE_PLAY and returns the next one. */
+static int RunPlayStep(int step)
 {
-	if (gHdpCommon.readBuf == NULL)
-		gHdpCommon.readBuf = outbuf;
-	memset(gHdpCommon.readBuf, 0, readBufSize);
-	dspWriteBufferResetZero(DSP_RESET_FADEOUT);
-}
-
-void *_HddPlayTh(void *arg)
-{
-	static int iOldSubStatus = 0;
-	int step;
-	int mode;
-	int command;
-	int end;
-	int busy;
 	int ret;
 
-	step = 0;
-	busy = 0;
-	v = 0;
-	GetTimeFlag = 0;
-	if (gHdpCommon.readBuf == NULL) {
-		gHdpCommon.readBuf = outbuf;
-		readBlockSize = sizeof(outbuf) / readBufSize;
-	}
-	for (;;) {
-		end = gHdpCommon.exit;
-		while (end == 0) {
-			command = hdpGetPlayerCommand();
-			end = gHdpCommon.exit;
-			if (StatusControl(&step, &mode) != 0) {
-				busy = 1;
-				break;
-			}
-			pthread_mutex_lock(&hdpMutex);
-			end = gHdpCommon.exit;
-			pthread_mutex_unlock(&hdpMutex);
-			if (end == 0 && command == 0) {
-				pthread_mutex_lock(&hdpMutex);
-				pthread_cond_wait(&hdpStatusCond, &hdpMutex);
-				pthread_mutex_unlock(&hdpMutex);
-				if (busy == 0)
-					usleep(10000);
-				busy = 0;
-			}
-		}
-		if (end)
+	switch (step) {
+	case STEP_OPEN:
+		FileClose();
+		if (FileOpen() == FILE_NONE) {
+			gHdpCommon.busy = 0;
+			hdpQueueInnerCommand(HDP_CMD_STOP, 0);
 			break;
-		if (mode == 2) {
-			switch (step) {
-			case 0:
-				gHdpCommon.streamStarted = 1;
-				hdpFileClose();
-				if (hdpFileOpen(1) == 1) {
-					gHdpCommon.subStatus = 0;
-					hdpSetCommandInnerQueue(HDP_TYPE_PLAY, HDP_CMD_STOP, 0);
-					break;
-				}
-				step++;
-				break;
-			case 1:
-				gHdpCommon.subStatus = 0;
-				step++;
-				break;
-			case 2:
-				hdpFileRead();
-				dspWriteBufferResetZero(DSP_RESET_FADEIN);
-				step++;
-				break;
-			case 3:
-				if (gHdpCommon.volumeSet == 0) {
-					hdpSetMasterVolume(3, gHdpCommon.volume);
-					gHdpCommon.volumeSet = 1;
-				}
-				if (gHdpCommon.digitalOut == 0) {
-					hdpSetDigitalOutput(1);
-					gHdpCommon.digitalOut = 1;
-				}
-				step++;
-				break;
-			case 4:
-				ret = hdpFileOpen(0);
-				if (ret == 1) {
-					hdpSetCommandInnerQueue(HDP_TYPE_PLAY, HDP_CMD_STOP, 0);
-				} else if (ret == 2 && gHdpCommon.playMode == 4) {
-					step++;
-					gHdpCommon.playIndex = gHdpCommon.tocNum;
-				} else {
-					hdpFileRead();
-				}
-				break;
-			}
 		}
-		if (mode == 3) {
-			if (gHdpCommon.search == HDP_STATE_FORWARD || gHdpCommon.search == HDP_STATE_REWIND
-			    || iOldSubStatus == HDP_STATE_FORWARD || iOldSubStatus == HDP_STATE_REWIND) {
-				if (sMqtOpenFlag) {
-					sMqtms = gHdpCommon.searchPos * 13;
-					gHdpCommon.position = gHdpCommon.searchPos;
-				} else {
-					if (gHdpCommon.searchPos != -1)
-						lseek(gHdpCommon.fd, gHdpCommon.searchPos * CD_FRAMESIZE_RAW, SEEK_SET);
-					else if (gHdpCommon.search == HDP_STATE_FORWARD
-					    || iOldSubStatus == HDP_STATE_FORWARD)
-						lseek(gHdpCommon.fd, 0, SEEK_END);
-					else
-						lseek(gHdpCommon.fd, 0, SEEK_SET);
-					gHdpCommon.position = lseek(gHdpCommon.fd, 0, SEEK_CUR) / CD_FRAMESIZE_RAW;
-				}
-			}
-			iOldSubStatus = gHdpCommon.search;
-			if (gHdpCommon.search == HDP_STATE_NONE) {
-				iOldSubStatus = HDP_STATE_NONE;
-				at3rest = 0;
-				if (step >= 4) {
-					gHdpCommon.threadState = HDP_STATE_PLAY;
-					gHdpCommon.status = HDP_STATE_NONE;
-					step = 2;
-					mode = 2;
-					v = 0;
-					gHdpCommon.subStatus = 0;
-				} else {
-					gHdpCommon.status = HDP_STATE_PLAY;
-				}
-				gHdpCommon.nowTime.min = gHdpCommon.time.min;
-				gHdpCommon.nowTime.sec = gHdpCommon.time.sec;
-				gHdpCommon.nowTime.frame = gHdpCommon.time.frame;
-				gHdpCommon.searchPos = 0;
-			}
-			GetTimeFlag = 0;
+		dspReset();
+		return STEP_READY;
+	case STEP_READY:
+		gHdpCommon.busy = 0;
+		return STEP_FIRST_READ;
+	case STEP_FIRST_READ:
+		FileRead();
+		dspResetWithFade(DSP_RESET_FADEIN);
+		return STEP_PLAY;
+	case STEP_PLAY:
+		ret = FileOpen();
+		if (ret == FILE_NONE) {
+			hdpQueueInnerCommand(HDP_CMD_STOP, 0);
+		} else if ((ret == FILE_PCM_OPENED || ret == FILE_MISSING) && gHdpCommon.playMode == HDP_PLAY_SHUFFLE) {
+			gHdpCommon.playIndex = gHdpCommon.tocNum;
+			return STEP_ENDED;
+		} else {
+			FileRead();
 		}
+		break;
 	}
-	pthread_mutex_lock(&hdpMutex);
-	gHdpCommon.exit = 2;
-	pthread_mutex_unlock(&hdpMutex);
+	return step;
 }
 
-void hdpPlayThreadEnd(void)
+/* Moves in the file to the position of fast forward or rewind; at their end goes back to MODE_PLAY. */
+static void RunSearch(int *step, int *mode)
 {
-	pthread_mutex_lock(&hdpMutex);
-	pthread_cond_signal(&hdpWriteCond);
-	pthread_mutex_unlock(&hdpMutex);
+	static int prevSearch = HDP_STATE_NONE;
+	int forward = gHdpCommon.search == HDP_STATE_FORWARD || prevSearch == HDP_STATE_FORWARD;
+	int pos = gHdpCommon.searchPos;
+
+	if (gHdpCommon.search != HDP_STATE_NONE || prevSearch != HDP_STATE_NONE) {
+		if (pos == HDP_SEARCH_ENDED)
+			pos = forward ? gHdpCommon.trackSize : 0;
+		if (mqtOpen)
+			mqtSeekMs = pos * MS_PER_CD_FRAME;
+		else
+			lseek(gHdpCommon.fd, pos * CD_FRAMESIZE_RAW, SEEK_SET);
+		gHdpCommon.position = pos;
+	}
+	prevSearch = gHdpCommon.search;
+	if (gHdpCommon.search != HDP_STATE_NONE)
+		return;
+	mqtBytesLeft = 0;
+	gHdpCommon.searchPos = 0;
+	if (*step >= STEP_PLAY) {
+		gHdpCommon.threadState = HDP_STATE_PLAY;
+		gHdpCommon.state = HDP_STATE_NONE;
+		*step = STEP_FIRST_READ;
+		*mode = MODE_PLAY;
+		gHdpCommon.busy = 0;
+	} else {
+		gHdpCommon.state = HDP_STATE_PLAY;
+	}
+}
+
+/* Runs the commands until there is something to play. Returns 0 when the thread has to end. */
+static int WaitForWork(int *step, int *mode)
+{
+	static int hasRun = 0; /* the thread has played since it last slept */
+	int command;
+
+	while (!gHdpCommon.exit) {
+		command = hdpGetPlayerCommand();
+		if (UpdateState(step, mode)) {
+			hasRun = 1;
+			break;
+		}
+		if (command || gHdpCommon.exit)
+			continue;
+		pthread_mutex_lock(&hdpMutex);
+		if (!gHdpCommon.exit)
+			pthread_cond_wait(&hdpWakeCond, &hdpMutex);
+		pthread_mutex_unlock(&hdpMutex);
+		if (!hasRun)
+			usleep(10000);
+		hasRun = 0;
+	}
+	return !gHdpCommon.exit;
+}
+
+void *hdpPlayThread(void *arg)
+{
+	int step = STEP_OPEN;
+	int mode = MODE_PLAY;
+
+	while (WaitForWork(&step, &mode)) {
+		if (mode == MODE_PLAY)
+			step = RunPlayStep(step);
+		else
+			RunSearch(&step, &mode);
+	}
+	return NULL;
+}
+
+/* Asks the player thread to end. */
+void hdpStopPlayThread(void)
+{
 	if (gHdpCommon.threadState == HDP_STATE_PLAY)
-		hdpSetCommandInnerQueue(HDP_TYPE_PLAY, HDP_CMD_STOP, 0);
+		hdpQueueInnerCommand(HDP_CMD_STOP, 0);
 	pthread_mutex_lock(&hdpMutex);
+	pthread_cond_signal(&hdpRoomCond);
 	gHdpCommon.exit = 1;
 	pthread_mutex_unlock(&hdpMutex);
 }
 
-/* The compression thread: when woken up, scans the folders of the jukebox for tracks still in PCM and has the
-   player compress them (command 65), one at a time. */
-void _HddCompTh(void *arg)
+/* Waits for the OpenMG library to be open. Returns 0, or -1 when it is not or the compression thread has to end. */
+static int WaitForOpenMG(void)
 {
-	static int no_dir; /* the entries of dirs */
-	char contents[] = "/opt2/MusicCh/contents";
-	char dir[1040];
-	struct dirent **dirs;
-	struct dirent **files;
-	struct dirent *ent;
-	DIR *dp;
-	int i;
-	int j;
-	int n;
-	int track;
-	int wait;
+	int tries;
 
-	hdpCompInit();
-	for (;;) {
-		stCompStatus.busy = 0;
-		pthread_mutex_lock(&hdpCompMutex);
-		pthread_cond_wait(&hdpCompCond, &hdpCompMutex);
-		pthread_mutex_unlock(&hdpCompMutex);
-		if (stCompStatus.exit == 1)
-			break;
-		if (stCompStatus.exit == -1)
-			continue;
-		if (stCompStatus.exit == 0) {
-			/* Wait for the OpenMG library. */
-			wait = 0;
-			while (gHdpCommon.omgState != 1) {
-				usleep(100);
-				if (++wait > 1000)
-					goto end;
-				if (stCompStatus.exit == 1)
-					goto end;
-			}
-		}
-		HDP_DPRINTF(("_HddCompTh: scanning %s\n", contents));
-		if ((no_dir = dbSalvageDirectories(contents, &dirs)) <= 0)
-			continue;
-		for (i = 2; i < no_dir && stCompStatus.exit == 0; i++) {
-			sprintf(dir, "%s/%s", contents, dirs[i]->d_name);
-			n = dbSalvageDirectories(dir, &files);
-			for (j = 2; j < n && stCompStatus.exit == 0; j++) {
-				sprintf(stCompStatus.path, "%s/%s", dir, files[j]->d_name);
-				if ((dp = opendir(stCompStatus.path)) != NULL) {
-					while ((ent = readdir(dp)) != NULL && stCompStatus.exit == 0) {
-						if (strncmp(ent->d_name, ".", 1) == 0)
-							continue;
-						if ((track = hdpCheckPcm(ent)) <= 0)
-							continue;
-						stCompStatus.track = track;
-						stCompStatus.busy = 1;
-						if (hdpSetPlayCommand(HDP_CMD_COMPRESS, track) == HDP_ERR_QUEUE) {
-							stCompStatus.busy = 0;
-							continue;
-						}
-						for (;;) {
-							if (stCompStatus.exit != 0) {
-								gHdpCommon.pdStatus = 1;
-								break;
-							}
-							if (gHdpCommon.pdStatus < 0)
-								break;
-							usleep(100);
-							if (stCompStatus.busy == 0)
-								break;
-						}
-					}
-				}
-				closedir(dp);
-			}
-			for (j = 0; j < n; j++)
-				free(files[j]);
-			free(files);
-		}
-		for (i = 0; i < no_dir; i++)
-			free(dirs[i]);
-		free(dirs);
+	for (tries = 0; gHdpCommon.omgState != HDP_OMG_OPEN; tries++) {
+		if (tries == OMG_WAIT_TRIES || stCompStatus.request == HDP_COMP_EXIT)
+			return -1;
+		usleep(100);
 	}
-end:
-	stCompStatus.running = 0;
+	return 0;
 }
 
-/* The track number of a PCM file name ".../trackNN.pcm", -1 for any other file. */
 /* The number of a track file trackNN.pcm, or -1 for any other file. */
-int hdpCheckPcm(struct dirent *ent)
+static int PcmTrackNumber(const char *name)
 {
-	char buf[16];
+	char ext[8];
 	int track;
 
-	if (strncmp(ent->d_name, "track", 5) != 0)
-		return -1;
-	strncpy(buf, ent->d_name + 5, 2);
-	track = atoi(buf);
-	if (strstr(ent->d_name + 5, "pcm") == NULL)
+	if (sscanf(name, "track%2d.%7s", &track, ext) != 2 || strcmp(ext, "pcm") != 0)
 		return -1;
 	return track;
 }
 
-int hdpCompInit(void)
+/* Has the player thread compress the track and waits for its end, or cancels it on another request. */
+static void CompressOne(int track)
 {
-	stCompStatus.running = 1;
-	stCompStatus.track = 1;
-	stCompStatus.exit = -1;
-	gHdpCommon.compressing = 0;
-	return 0;
+	stCompStatus.busy = 1;
+	if (hdpSetPlayCommand(HDP_CMD_COMPRESS, track) != 0) {
+		stCompStatus.busy = 0;
+		return;
+	}
+	while (stCompStatus.busy && gHdpCommon.jobStatus >= HDP_JOB_NONE) {
+		if (stCompStatus.request != HDP_COMP_RUN) {
+			gHdpCommon.jobStatus = HDP_JOB_CANCEL;
+			break;
+		}
+		usleep(100);
+	}
+}
+
+/* Compresses the tracks still in PCM of the album folder path. */
+static void CompressAlbum(const char *path)
+{
+	struct dirent *ent;
+	DIR *dp;
+	int track;
+
+	dp = opendir(path);
+	if (dp == NULL)
+		return;
+	while (stCompStatus.request == HDP_COMP_RUN && (ent = readdir(dp)) != NULL) {
+		track = PcmTrackNumber(ent->d_name);
+		if (track > 0)
+			CompressOne(track);
+	}
+	closedir(dp);
+}
+
+/*
+ * Calls fn with every folder in path, in order, while the compression goes on. The path of the last one stays in
+ * stCompStatus.path.
+ */
+static void ForEachFolder(const char *path, void (*fn)(const char *))
+{
+	struct dirent **entries;
+	char sub[1040];
+	int count, i;
+
+	count = dbSalvageDirectories((char *)path, &entries);
+	for (i = 0; i < count; i++) {
+		if (entries[i]->d_name[0] != '.' && stCompStatus.request == HDP_COMP_RUN) {
+			sprintf(sub, "%s/%s", path, entries[i]->d_name);
+			strcpy(stCompStatus.path, sub);
+			fn(sub);
+		}
+		free(entries[i]);
+	}
+	if (count > 0)
+		free(entries);
+}
+
+/* Compresses the albums of the disc folder path. */
+static void CompressDisc(const char *path)
+{
+	ForEachFolder(path, CompressAlbum);
+}
+
+/* The compression thread: when woken up, scans the folders of the jukebox for tracks still in PCM and has the
+   player compress them (HDP_CMD_COMPRESS), one at a time. */
+void *hdpCompressThread(void *arg)
+{
+	while (stCompStatus.request != HDP_COMP_EXIT) {
+		stCompStatus.busy = 0;
+		pthread_mutex_lock(&hdpCompMutex);
+		pthread_cond_wait(&hdpCompCond, &hdpCompMutex);
+		pthread_mutex_unlock(&hdpCompMutex);
+		if (stCompStatus.request == HDP_COMP_RUN) {
+			if (WaitForOpenMG() != 0)
+				break;
+			ForEachFolder(CONTENTS_DIR, CompressDisc);
+		}
+	}
+	stCompStatus.running = 0;
+	return NULL;
 }

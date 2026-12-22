@@ -5,238 +5,183 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <fcntl.h>
 #include <time.h>
+#include <unistd.h>
+#include <sys/ioctl.h>
 #include "cdp_common.h"
 
-/* Copies the TOC read from the disc to toc; returns 0 when there is no disc. */
-int cdpGetTOC(char *toc)
+/* Fills list with the count tracks of from in a random order. */
+static void Shuffle(int *list, const int *from, int count)
 {
-	if (stats.track_count <= 0) {
-		return 0;
+	int rest[CDP_TRACKS_MAX]; /* the tracks still to be placed */
+	int left, k;
+
+	memcpy(rest, from, count * sizeof(int));
+	for (left = count; left > 0; left--) {
+		k = rand() % left;
+		*list++ = rest[k];
+		rest[k] = rest[left - 1];
 	}
-	memcpy(toc, stats.rawtoc, sizeof(stats.rawtoc));
-	return 1;
 }
 
 /* Fills the play list with the audio tracks in a random order, different from the order it had before. */
-int SetTocToPlayListOfShuffle(void)
+void ShufflePlayList(void)
 {
-	int list[256];
-	int rest[256];
-	int old[256];
-	time_t t;
-	struct tm *tm;
-	int i, j, k, n, tmp;
+	int in_order[CDP_LIST_MAX];
+	int old[CDP_LIST_MAX];
 
-	time(&t);
-	tm = localtime(&t);
-	i = tm->tm_mon + 1;
-	i <<= 5;
-	i |= tm->tm_mday;
-	i <<= 5;
-	i |= tm->tm_hour;
-	i <<= 6;
-	i |= tm->tm_min;
-	i <<= 6;
-	i |= tm->tm_sec;
-	srand(i);
 	memcpy(old, stats.list, sizeof(old));
-	memset(list, 0, sizeof(list));
-	j = 0;
-	for (i = 0; i < stats.track_count; i++) {
-		if (!(stats.toc[i].ctrl[0] & CDP_CTRL_DATA)) {
-			list[j] = btoi(stats.toc[i].pos[0]);
-			j++;
-			stats.list_count = j;
-		}
-	}
-	switch (stats.list_count) {
-	case 1:
-		memcpy(stats.list, list, sizeof(list));
-		return 0;
-	case 2:
-		memcpy(stats.list, list, sizeof(list));
-		if (memcmp(stats.list, old, sizeof(old)) == 0) {
-			tmp = stats.list[0];
-			stats.list[0] = stats.list[1];
-			stats.list[1] = tmp;
-		}
-		return 0;
-	}
+	memset(stats.list, 0, sizeof(stats.list));
+	SetTocToPlayList();
+	memcpy(in_order, stats.list, sizeof(in_order));
+	if (stats.list_count < 2)
+		return;
+	srand(time(NULL));
 	do {
-		memcpy(rest, list, sizeof(rest));
-		memset(stats.list, 0, sizeof(stats.list));
-		n = stats.list_count;
-		for (i = 0; i < stats.list_count; i++) {
-			k = rand() % n;
-			stats.list[i] = rest[k];
-			for (j = k; j < n; j++) {
-				rest[j] = rest[j + 1];
-			}
-			n--;
-		}
-	} while (memcmp(stats.list, list, sizeof(list)) == 0 || memcmp(stats.list, old, sizeof(old)) == 0);
-	return 0;
+		Shuffle(stats.list, in_order, stats.list_count);
+	} while (memcmp(stats.list, old, sizeof(old)) == 0
+	    || (stats.list_count > 2 && memcmp(stats.list, in_order, sizeof(in_order)) == 0));
 }
 
 /* Fills the play list with the audio tracks in the order of the TOC. */
-int SetTocToPlayList(void)
+void SetTocToPlayList(void)
 {
-	int i, n;
+	int i;
 
-	n = 0;
-	for (i = 0; stats.toc_count > i; i++) {
-		if (!(stats.toc[i].ctrl[0] & CDP_CTRL_DATA)) {
-			stats.list[n] = btoi(stats.toc[i].pos[0]);
-			n++;
-			stats.list_count = n;
-		}
+	stats.list_count = 0;
+	for (i = 0; i < stats.toc_count; i++) {
+		if (!stats.toc[i].is_data)
+			stats.list[stats.list_count++] = btoi(stats.toc[i].start.track);
 	}
 	stats.track_count = stats.toc_count;
-	stats.unk_0BDC = 1;
-	return 0;
 }
 
 /* The sum of the decimal digits of n. */
-static int cddb_sum(u_int n)
+static int SumDigits(u_int n)
 {
-	int ret;
+	int sum;
 
-	ret = 0;
-	while (n > 0) {
-		ret += n % 10;
-		n /= 10;
-	}
-	return ret;
-}
-
-/* Computes the CDDB disc id of the disc and writes it in hexadecimal to stats.discid. */
-static u_int cddbCalcDiscID(void)
-{
-	u_int frames[100];
-	u_int n, t, id;
-	int i;
-
-	for (i = 0; i < stats.track_count; i++) {
-		frames[i] = btoi(stats.toc[i].pos[1]) * (CD_SECS * CD_FRAMES) + btoi(stats.toc[i].pos[2]) * CD_FRAMES
-		    + btoi(stats.toc[i].pos[3]);
-	}
-	frames[i] = stats.lead_out;
-	n = 0;
-	for (i = 0; i < stats.track_count; i++) {
-		n += cddb_sum(frames[i] / CD_FRAMES);
-	}
-	t = frames[i] / CD_FRAMES - frames[0] / CD_FRAMES;
-	id = (n % 0xFF) << 24 | t << 8 | stats.track_count;
-	sprintf(stats.discid, "%08x", id);
-	return id;
+	for (sum = 0; n > 0; n /= 10)
+		sum += n % 10;
+	return sum;
 }
 
 /*
- * Reads the TOC of the disc and builds the track table, the play list and the disc id from it. type is the kind of
- * disc. Returns 0 when the TOC could not be read.
+ * Computes the CDDB disc id: the sum of the digits of the start of every track in seconds (modulo 255), the length of
+ * the disc in seconds and the number of tracks, in 8, 16 and 8 bits.
+ */
+static void SetDiscID(void)
+{
+	u_int sum = 0;
+	u_int length;
+	int i;
+
+	for (i = 0; i < stats.toc_count; i++)
+		sum += SumDigits(PosToFrames(&stats.toc[i].start) / CD_FRAMES);
+	length = stats.lead_out / CD_FRAMES - PosToFrames(&stats.toc[0].start) / CD_FRAMES;
+	sprintf(stats.discid, "%08x", (sum % 255) << 24 | length << 8 | stats.toc_count);
+}
+
+/* Reads the entry of the TOC of track. Returns 0, or -1. */
+static int ReadTocEntry(int fd, int track, struct cdrom_tocentry *entry)
+{
+	entry->cdte_track = track;
+	entry->cdte_format = CDROM_MSF;
+	if (ioctl(fd, CDROMREADTOCENTRY, entry) < 0) {
+		printf("CDROMREADTOCENTRY error, track %d\n", track);
+		return -1;
+	}
+	return 0;
+}
+
+/* Reads the start of the tracks and of the lead-out. Returns 0, or -1. */
+static int ReadTracks(int fd)
+{
+	struct cdrom_tochdr header;
+	struct cdrom_tocentry entry;
+	CDP_TRACK *t = stats.toc;
+	int track;
+
+	if (ioctl(fd, CDROMREADTOCHDR, &header) < 0) {
+		perror("CDROMREADTOCHDR");
+		return -1;
+	}
+	if (header.cdth_trk0 < 1 || header.cdth_trk1 < header.cdth_trk0 || header.cdth_trk1 > CDP_TRACKS_MAX) {
+		printf("bad TOC: tracks %d to %d\n", header.cdth_trk0, header.cdth_trk1);
+		return -1;
+	}
+	for (track = header.cdth_trk0; track <= header.cdth_trk1; track++, t++) {
+		if (ReadTocEntry(fd, track, &entry) != 0)
+			return -1;
+		t->is_data = (entry.cdte_ctrl & CDROM_DATA_TRACK) != 0;
+		t->start.track = itob(track);
+		t->start.min = itob(entry.cdte_addr.msf.minute);
+		t->start.sec = itob(entry.cdte_addr.msf.second);
+		t->start.frame = itob(entry.cdte_addr.msf.frame);
+	}
+	if (ReadTocEntry(fd, CDROM_LEADOUT, &entry) != 0)
+		return -1;
+	stats.lead_out =
+	    (entry.cdte_addr.msf.minute * CD_SECS + entry.cdte_addr.msf.second) * CD_FRAMES + entry.cdte_addr.msf.frame;
+	stats.toc_count = t - stats.toc;
+	return 0;
+}
+
+/* Sets the length of the tracks: each ends where the next one, or the lead-out, starts. */
+static void SetLengths(void)
+{
+	CDP_TRACK *t;
+	int i, end;
+
+	for (i = 0; i < stats.toc_count; i++) {
+		t = &stats.toc[i];
+		end = i + 1 < stats.toc_count ? PosToFrames(&t[1].start) : stats.lead_out;
+		t->length = end - PosToFrames(&t->start);
+		t->time.track = t->start.track;
+		t->time.min = itob(t->length / (CD_SECS * CD_FRAMES));
+		t->time.sec = itob(t->length / CD_FRAMES % CD_SECS);
+		t->time.frame = itob(t->length % CD_FRAMES);
+	}
+}
+
+/*
+ * Reads the TOC of the disc, of the type CDP_DISC_*, and builds the track table, the play list and the disc id from it.
+ * Returns 1, or 0 when the TOC could not be read.
  */
 int TocRead(int type)
 {
-	static CDP_TRACK TocLeadOut;
-	time_t t;
-	u_char *p;
-	int ret, first, last, i, n;
-	u_int len;
+	int data = -1; /* the last data track */
+	int fd, ret, i;
 
-	first = 0;
-	last = 0;
 	stats.toc_count = 0;
 	stats.lead_out = 0;
 	stats.track_count = -1;
-	time(&t);
-	srand(localtime(&t)->tm_min);
-	ret = _sceCdGetToc((char *)stats.rawtoc);
-	if (ret == 0) {
+	fd = open("/dev/ps2cdvd", O_RDONLY);
+	if (fd < 0) {
+		perror("/dev/ps2cdvd");
 		return 0;
 	}
-	p = stats.rawtoc;
-	for (i = 0; i < 102; i++) {
-		switch (p[2]) {
-		case 0xA0:
-			first = p[7];
-			break;
-		case 0xA1:
-			last = p[7];
-			break;
-		case 0xA2:
-			TocLeadOut.pos[1] = p[7];
-			TocLeadOut.pos[2] = p[8];
-			TocLeadOut.pos[3] = p[9];
-			stats.lead_out =
-			    (TocLeadOut.pos[1] * CD_SECS + TocLeadOut.pos[2]) * CD_FRAMES + TocLeadOut.pos[3];
-			break;
-		default:
-			if (btoi(p[2]) >= 1 && btoi(p[2]) <= 99) {
-				stats.toc[stats.toc_count].ctrl[0] = p[0] & 0xF0;
-				stats.toc[stats.toc_count].pos[0] = p[2];
-				stats.toc[stats.toc_count].pos[1] = p[7];
-				stats.toc[stats.toc_count].pos[2] = p[8];
-				stats.toc[stats.toc_count].pos[3] = p[9];
-				stats.toc_count++;
-			}
-			break;
-		}
-		p += 10;
+	ret = ReadTracks(fd);
+	close(fd);
+	if (ret != 0)
+		return 0;
+	SetLengths();
+	stats.audio_count = 0;
+	for (i = 0; i < stats.toc_count; i++) {
+		if (stats.toc[i].is_data)
+			data = i;
+		else
+			stats.audio_count++;
 	}
-	if (first != 0 && last != 0) {
-		for (i = 0; i < stats.toc_count - 1; i++) {
-			len = btoi(stats.toc[i + 1].pos[1]) * (CD_SECS * CD_FRAMES)
-			    + btoi(stats.toc[i + 1].pos[2]) * CD_FRAMES + btoi(stats.toc[i + 1].pos[3])
-			    - (btoi(stats.toc[i].pos[1]) * (CD_SECS * CD_FRAMES) + btoi(stats.toc[i].pos[2]) * CD_FRAMES
-			        + btoi(stats.toc[i].pos[3]));
-			stats.toc[i].rel[0] = stats.toc[i].pos[0];
-			stats.toc[i].length = len;
-			stats.toc[i].rel[1] = itob(len / (CD_SECS * CD_FRAMES));
-			stats.toc[i].rel[2] = itob(len % (CD_SECS * CD_FRAMES) / CD_FRAMES);
-			stats.toc[i].rel[3] = itob(len % CD_FRAMES);
-		}
-		len = TocLeadOut.pos[1] * (CD_SECS * CD_FRAMES) + TocLeadOut.pos[2] * CD_FRAMES + TocLeadOut.pos[3]
-		    - (btoi(stats.toc[i].pos[1]) * (CD_SECS * CD_FRAMES) + btoi(stats.toc[i].pos[2]) * CD_FRAMES
-		        + btoi(stats.toc[i].pos[3]));
-		stats.toc[i].length = len;
-		stats.toc[i].rel[0] = stats.toc[i].pos[0];
-		stats.toc[i].rel[1] = itob(len / (CD_SECS * CD_FRAMES));
-		stats.toc[i].rel[2] = itob(len % (CD_SECS * CD_FRAMES) / CD_FRAMES);
-		stats.toc[i].rel[3] = itob(len % CD_FRAMES);
-		if (type == CDP_DISC_PSCDDA || type == CDP_DISC_PS2CDDA) {
-			n = 0;
-			if (stats.toc_count < 2)
-				CDP_DPRINTF(("TocRead: no audio track\n"));
-			stats.toc_first = 0;
-			for (i = 0; i < stats.toc_count; i++) {
-				if (stats.toc[i].ctrl[0] & CDP_CTRL_DATA) {
-					n = i;
-				} else {
-					stats.toc_first++;
-				}
-			}
-			stats.toc[n].pos[1] = stats.toc[n + 1].pos[1];
-			stats.toc[n].pos[2] = stats.toc[n + 1].pos[2];
-			stats.toc[n].pos[3] = stats.toc[n + 1].pos[3];
-		} else {
-			stats.toc_first = 0;
-			for (i = 0; i < stats.toc_count; i++) {
-				if (!(stats.toc[i].ctrl[0] & CDP_CTRL_DATA)) {
-					stats.toc_first++;
-				}
-			}
-		}
-		SetTocToPlayList();
-		ret = 1;
-	} else {
-		stats.track_count = 0;
-		stats.toc_count = 0;
+	/* The data of a PlayStation disc come first: put their start at that of the audio. */
+	if ((type == CDP_DISC_PSCDDA || type == CDP_DISC_PS2CDDA) && data >= 0 && data + 1 < stats.toc_count) {
+		stats.toc[data].start.min = stats.toc[data + 1].start.min;
+		stats.toc[data].start.sec = stats.toc[data + 1].start.sec;
+		stats.toc[data].start.frame = stats.toc[data + 1].start.frame;
 	}
-	if (stats.track_count > 0) {
-		cddbCalcDiscID();
-	} else {
-		memset(stats.discid, '0', 8);
-	}
-	return ret;
+	SetTocToPlayList();
+	SetDiscID();
+	return 1;
 }

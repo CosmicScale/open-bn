@@ -190,10 +190,6 @@ tc_result_t netmd_co_init(netmd_co_data_t *data)
 		}
 		BE_Write4(be, data->format);
 		memcpy(&record[2], be, sizeof(be));
-		if (data->format == 0) {
-			result = TC_ERR_DEVICE_UNSUPPORTED_BITRATE;
-			total = 0;
-		}
 		if (!NetMDSendRecv(data->fd, NETMD_RECORD_OBJECT, record, sizeof(record), response, sizeof(response))) {
 			write_log(TC_LOG_ERR, "%s() NetMDSendRecv(RECORD_OBJECT) is failed", __FUNCTION__);
 			result = TC_ERR_DEVICE_IO;

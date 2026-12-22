@@ -15,7 +15,7 @@ static void mqtInitMediaAccess(MqtMediaAccess *rma);
 
 /*
  * Finds the extension atom of the given type of the sample description at offset and returns its offset in
- * *ext_offset; the file position is kept.
+ * *ext_offset. It moves the file position.
  */
 mqt_ret_t mqtFGetSampleDescExtOffset(int fd, u_int64_t offset, u_int32_t type, u_int64_t *ext_offset)
 {
@@ -666,26 +666,18 @@ mqt_ret_t mqtFGetMediaData(int fd, u_int64_t offset, u_int32_t size, u_char *buf
 	u_int32_t rest;
 	u_char *p;
 	int len;
-	int retry = 0;
 
 	lseek(fd, offset, SEEK_SET);
 	p = buf;
 	rest = size;
 	while (rest != 0) {
-		for (;;) {
-			size = info->start_map.bytes_in_chunk - info->start_map.offset_in_chunk;
-			if (rest < size) {
-				size = rest;
-			}
-			if ((len = mqtRead(fd, p, size)) != size) {
-				if (retry) {
-					continue;
-				}
-				return mqtFullReadErr(fd, len);
-			}
-			break;
+		size = info->start_map.bytes_in_chunk - info->start_map.offset_in_chunk;
+		if (rest < size) {
+			size = rest;
 		}
-		size = len;
+		if ((len = mqtRead(fd, p, size)) != size) {
+			return mqtFullReadErr(fd, len);
+		}
 		rest -= size;
 		p += size;
 		if (rest != 0) {
@@ -700,7 +692,6 @@ mqt_ret_t mqtFGetMediaData(int fd, u_int64_t offset, u_int32_t size, u_char *buf
 			}
 			offset = info->start_map.chunk_offset + info->start_map.offset_in_chunk;
 			lseek(fd, offset, SEEK_SET);
-			size = 0;
 		}
 	}
 	return MQT_RET_OK;

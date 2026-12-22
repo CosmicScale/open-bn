@@ -34,7 +34,6 @@ typedef struct {
 	/* 0x18 */ int timeout;
 } /* size = 0x1C */ VmcControlRequest;
 
-int VmcGetProductId(int fd, u_short *product_id);
 int VmcSendSendData(int fd, u_short command, u_int size);
 int VmcSendRecvData(int fd, u_short command, u_int size);
 int VmcGetStatus(int fd, u_short *status);

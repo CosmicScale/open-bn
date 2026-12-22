@@ -24,9 +24,9 @@ enum {
 const char *GetMusicText(int n);
 
 /*
- * Reads the texts from the TEXT elements of the page at path (0: the music page of the language pack), each cut to 63
- * bytes on a UTF-8 character boundary. A text whose element is missing or empty keeps the one it had, at first the
- * English one.
+ * Reads the texts from the TEXT elements of the page at path; the first GetMusicText does it for the music page of the
+ * language pack. Each text is cut to 63 bytes on a UTF-8 character boundary. A text whose element is missing or empty
+ * keeps the one it had, at first the English one.
  */
 void LoadMusicTexts(const char *path);
 

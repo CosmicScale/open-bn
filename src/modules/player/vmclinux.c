@@ -12,20 +12,6 @@
 #define VMC_REQUEST_TYPE 0x40 /* vendor, to the device */
 #define VMC_TIMEOUT 50
 
-static int GetDescriptor(int fd, void *descriptor)
-{
-	return ioctl(fd, VMC_IOCTL_GET_DESCRIPTOR, descriptor);
-}
-
-int VmcGetProductId(int fd, u_short *product_id)
-{
-	u_short descriptor[16];
-
-	GetDescriptor(fd, descriptor);
-	*product_id = descriptor[5];
-	return 1;
-}
-
 int VmcSendSendData(int fd, u_short command, u_int size)
 {
 	u_char buf[6];

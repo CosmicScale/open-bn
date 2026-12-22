@@ -14,9 +14,7 @@ extern "C" {
 
 int omgInit(void);
 int omgExit(void);
-int omgPcmToMqt(char *src, char *dst);
 int omgPcmToMqtBitrate(char *src, char *dst, int bitrate);
-int omgMqtToPcm(char *src);
 int omgCheckOut(char *path, char *usageRule, PD_TRACK_NAME *info);
 int omgCheckIn(int track);
 int omgCheckInAll(void);

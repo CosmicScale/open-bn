@@ -219,7 +219,6 @@ void getMsaEKB(EKBCore *ekb, u_int8_t *dest)
 	for (i = 0; i < ekb->n_sig; i++) {
 		sig_size += 4;
 		sig = &ekb->siglist[i];
-		end = sig->sig_size;
 		end = sig_size + sig->sig_size;
 		sig_size = (end + 3) / 4 * 4;
 	}
