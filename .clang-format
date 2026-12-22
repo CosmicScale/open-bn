@@ -70,6 +70,8 @@ IncludeBlocks: Preserve
 BreakStringLiterals: false
 ReflowComments: Never
 SkipMacroDefinitionBody: true
+# The list iterator of snacc (src/modules/player/tcore/snacc.h) is a loop: its body brace stays on its line.
+ForEachMacros: [FOR_EACH_LIST_ELMT]
 FixNamespaceComments: false
 InsertBraces: false
 RemoveBracesLLVM: false

@@ -6,7 +6,7 @@ Usage: python3 tools/fetch.py        (from the repo root, on the host: it needs 
 
 They are third-party binaries: they live only in build/ (gitignored), never in the repo.
 Every file is checked against a known sha1; a cached file with the right sha1 is not
-downloaded again. Three sources:
+downloaded again. Four sources:
 
   1. GCC-29_1.RPM of the PS2 Linux Kit (disc 2, /SCEI/RPMS/): crtbegin.o, crtend.o and
      libgcc.a, from the disc already downloaded by `make kit` (docker/kit/tmp/disc2.iso; if
@@ -16,7 +16,9 @@ downloaded again. Three sources:
      libocm and libfreetype, the libraries bn runs with, and the original modules some assets are
      taken from (config/modules/<name>/assets.txt). Extracted into build/dl/dp41/ under the real file
      name (the tar has symlinks).
-  3. Unity (github.com/ThrowTheSwitch/Unity), the unit test framework of the tests in tests/
+  3. The Japanese language pack v1.1.0 of the Definitive Patch (archive.org, 4 MB): the original
+     player.so, for its assets. Extracted into build/dl/lang-jpn/.
+  4. Unity (github.com/ThrowTheSwitch/Unity), the unit test framework of the tests in tests/
      (`make test`): its three sources, into build/dl/unity/.
 """
 import hashlib, os, struct, subprocess, sys, tarfile, urllib.request
@@ -29,6 +31,7 @@ DL = 'build/dl'                                      # everything downloaded, re
 GCC29 = f'{DL}/gcc29/x'                              # GCC-29_1.RPM extracted
 GCCLIB = f'{GCC29}/usr/lib/gcc-lib/mipsEEel-linux/2.95.2'   # crtbegin.o, crtend.o, libgcc.a
 DP = f'{DL}/dp41'                                    # files of the Definitive Patch v4.1.0
+LANG_JPN = f'{DL}/lang-jpn'                          # files of the Japanese language pack
 KIT_DISC2 = 'docker/kit/tmp/disc2.iso'               # disc 2 of the kit (tools/fetch_kit.py)
 
 GCC_RPM = f'{DL}/gcc29/GCC-29_1.RPM'
@@ -51,6 +54,14 @@ DP_FILES = {  # tar member (the real file, not the symlink) -> sha1
     './__linux.4/bn/openmg/libocm.so.1.3': 'b594348548288815bfd054fb531b136ab55db067',
     './__linux.4/bn/usr/lib/libfreetype.so.6.1.0': '9be5fd94ac92f70a41393c7be831ceb13ec2f2e7',
     './__linux.4/bn/modules/ispconf.so': 'c820529de3858916b15df4ff2615e92e7e3144a5',
+}
+
+LANG_JPN_URL = ('https://archive.org/download/psbbn-definitive-patch-v4.1/'
+                'language-pak-jpn-v1.1.0.tar.gz')
+LANG_JPN_TAR = f'{DL}/language-pak-jpn-v1.1.0.tar.gz'
+LANG_JPN_TAR_SHA1 = '5fa7508940ae16ad9aae27848cd95882a5a274c2'
+LANG_JPN_FILES = {
+    './__linux.4/bn/modules/player.so': '10287cc8a7bc6b08b4312461c5418fd2c72e4b4d',
 }
 
 UNITY_URL = 'https://raw.githubusercontent.com/ThrowTheSwitch/Unity/v2.7.0/src'
@@ -135,33 +146,34 @@ def fetch_gcc():
         print(f'ok  crtbegin.o crtend.o libgcc.a  -> {GCCLIB}')
 
 
-# ---- 2. Definitive Patch v4.1.0 --------------------------------------------------------
+# ---- 2, 3. Definitive Patch v4.1.0 and its Japanese language pack ------------------------
 
-def fetch_dp():
-    dst = {m: f'{DP}/{os.path.basename(m)}' for m in DP_FILES}
-    if all(ok(dst[m], w) for m, w in DP_FILES.items()):
+def fetch_tar(name, url, size, tar, tar_sha1, files, out):
+    """Extracts files (tar member -> sha1) into out/ from tar, downloaded from url if needed."""
+    dst = {m: f'{out}/{os.path.basename(m)}' for m in files}
+    if all(ok(dst[m], w) for m, w in files.items()):
         if VERBOSE:
-            print(f'ok  {len(DP_FILES)} Definitive Patch files -> {DP} (cached)')
+            print(f'ok  {len(files)} files of the {name} -> {out} (cached)')
         return
-    if not ok(DP_TAR, DP_TAR_SHA1):
-        print(f'fetch: downloading {DP_URL} (143 MB)')
-        download(DP_URL, DP_TAR, DP_TAR_SHA1)
-    os.makedirs(DP, exist_ok=True)
-    with tarfile.open(DP_TAR, 'r:gz') as t:
-        for m in DP_FILES:
+    if not ok(tar, tar_sha1):
+        print(f'fetch: downloading {url} ({size})')
+        download(url, tar, tar_sha1)
+    os.makedirs(out, exist_ok=True)
+    with tarfile.open(tar, 'r:gz') as t:
+        for m in files:
             ti = t.getmember(m)
             if not ti.isfile():
                 sys.exit(f'error: {m} in the tar is not a regular file')
-            with t.extractfile(ti) as src, open(dst[m], 'wb') as out:
-                out.write(src.read())
-    for m, w in DP_FILES.items():
+            with t.extractfile(ti) as src, open(dst[m], 'wb') as f:
+                f.write(src.read())
+    for m, w in files.items():
         if sha1(dst[m]) != w:
             sys.exit(f'error: unexpected sha1 of {dst[m]}')
     if VERBOSE:
-        print(f'ok  {len(DP_FILES)} Definitive Patch files -> {DP}')
+        print(f'ok  {len(files)} files of the {name} -> {out}')
 
 
-# ---- 3. Unity -----------------------------------------------------------------------------
+# ---- 4. Unity -----------------------------------------------------------------------------
 
 def fetch_unity():
     os.makedirs(UNITY, exist_ok=True)
@@ -175,7 +187,9 @@ def fetch_unity():
 
 def main():
     fetch_gcc()
-    fetch_dp()
+    fetch_tar('Definitive Patch', DP_URL, '143 MB', DP_TAR, DP_TAR_SHA1, DP_FILES, DP)
+    fetch_tar('Japanese language pack', LANG_JPN_URL, '4 MB', LANG_JPN_TAR, LANG_JPN_TAR_SHA1, LANG_JPN_FILES,
+              LANG_JPN)
     fetch_unity()
 
 

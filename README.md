@@ -19,10 +19,12 @@ no compiler produced are extracted from it at build time.
 - `bn` is a dynamically linked C++ executable for PS2 Linux (MIPS R5900), not a
   native PS2 program. It loads further modules from `bn/modules/` (music,
   movies, photos, mail, ...); the ones in this repository are built with it
-  (`top.so`, the Top Menu, `photo.so`, the photo pages, `moviedata.so`, the titles and
-  thumbnails of the movies, `movie.so`, the movie player, `netconf.so`, the network settings,
-  `download.so`, the downloads of movies and photos, and `ispconf.so`, the ISP settings, so far). `pfsd`, the daemon that gives `bn` the
-  partitions and file systems of the hard disk, is built too.
+  (`top.so`, the Top Menu, `photo.so`, the photo pages, `moviedata.so`, the
+  titles and thumbnails of the movies, `movie.so`, the movie player,
+  `player.so`, the music player, `netconf.so`, the network settings,
+  `download.so`, the downloads of movies and photos, and `ispconf.so`, the ISP
+  settings, so far). `pfsd`, the daemon that gives `bn` the partitions and file
+  systems of the hard disk, is built too.
 - Compiler: Sony gcc 2.95.2 (`mipsEEel-linux`, 2.95.2-3a); assembler and linker:
   Sony binutils 2.9EE. Both are rebuilt from the PS2 Linux Kit sources.
 - Linked libraries (SSLeay, SQLite, zlib, libpng, libjpeg, libtiff, libmng,
