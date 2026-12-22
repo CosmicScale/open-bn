@@ -18,6 +18,7 @@
 #include "app/variables.h"
 #include <sys/stat.h>
 #include <scsi/sg.h>
+#include "lib/ps2dev_ext.h"
 
 /* Buffers of the CDVD type ioctl and of the SCSI commands: an sg header (36
  * bytes) followed by the 96 bytes of the INQUIRY reply. */
@@ -487,7 +488,7 @@ int thMediaChecker::MediaCheckCDVD()
 	if (fd < 0)
 		return fd;
 
-	int ret = ioctl(fd, 0x40045602, &g_cdvdIoctlBuf);
+	int ret = ioctl(fd, PS2CDVDIO_GETDISCTYPE, &g_cdvdIoctlBuf);
 	if (ret < 0)
 		return close(fd);
 	close(fd);

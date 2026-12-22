@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include <sys/ioctl.h>
 #include "input/scerm2.h"
+#include "lib/ps2dev_ext.h"
 #include "app/syscnf.h"
 #include "app/systemoptions.h"
 #include "input/mypad.h"
@@ -131,7 +132,7 @@ IRrm::~IRrm()
 }
 
 /* Programs the remote "bypass" through the CD/DVD driver: opens
-   /dev/ps2cdvdstat O_RDWR, sends an 8-byte _IOWR ioctl (0xC0085604) with the
+   /dev/ps2cdvdstat O_RDWR, sends PS2CDVDIO_RCBYPASSCTL with the
    (command, state) pair and reads two error bits in the second word.
    Returns -1 open failed, -2 ioctl failed, -3 status bit 0x80, -4 status bit
    0x100, 0 = done (only then is m_bypass updated). */
@@ -147,7 +148,7 @@ int IRrm::BypassSwitch(char enable)
 	fd = open("/dev/ps2cdvdstat", O_RDWR);
 	if (fd == -1)
 		return -1;
-	if (ioctl(fd, 0xc0085604, req) < 0) {
+	if (ioctl(fd, PS2CDVDIO_RCBYPASSCTL, req) < 0) {
 		close(fd);
 		return -2;
 	}
