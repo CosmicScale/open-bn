@@ -2447,6 +2447,7 @@ create_album(count, select)
     AttachScript(album, "general_menu", "general_menu");
     if (collection)
     {
+        SetPubVar(album, "wrap_albums", 1);
         SendMessage(album, TAG("OFFA"), 0.0, 0, 0, 0);
     }
     SetPubVar(album, "manager", Self());
@@ -2456,12 +2457,14 @@ create_album(count, select)
     SendMessage(album, TAG("INUM"), count, 0, 0, 0);
     SendMessage(album, TAG("CLRW"), 1, 1, 0, 0);
     SendMessage(album, TAG("PADL"), 0, 0, 1, -1);
-    SendMessage(album, TAG("MGIN"), 1, 7, 0, 0);
+    /* The two end slots fade out. Avoid visible duplicates on short rings. */
+    new behind = (collection && count > 2 && count < 7) ? count : 7;
+    SendMessage(album, TAG("MGIN"), 1, behind, 0, 0);
     SendMessage(album, TAG("MODE"), MENU_TYPE_PAGE, SCROLL_ALONG_CURVE, 0, 0);
     SendMessage(album, TAG("ANIM"), 250.0, 0, ANIM_FUNC_EXPONENT, 0);
     SendMessage(album, TAG("REPT"), 50.01, 83.34, 0, 0);
     SendMessage(album, TAG("SLCT"), select, 0, 0, 0);
-    for (new node; node < 9; node++)
+    for (new node; node < behind + 2; node++)
     {
         SendMessage(album, TAG("NPOS"), node, get_node_x(node - 1), get_node_y(node - 1), get_node_z(node - 1));
     }
