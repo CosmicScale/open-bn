@@ -66,6 +66,8 @@ is_packed(str[])
     return str[0] <= 0 || str[0] > 255;
 }
 
+#include "music_cover.inc"
+
 /* Copies the packed or unpacked string src into dest, at most maxlen cells. */
 copy_string(dest[], src[], maxlen)
 {
@@ -2437,9 +2439,16 @@ create_album(count, select)
     new Float:x;
     new Float:y;
     new Float:z;
-    map_screen_point(x, y, z, 0.7625 * g_screen_w, 0.5 * g_screen_h, Parent(0));
+    new collection = g_album_mode == MUSIC_ALBUM_COLLECTION;
+    /* Align the front cover with the title, keeping other sources centered as before. */
+    new Float:center = collection ? 0.546875 * g_screen_w + 0.5 * float(MUSIC_COVER_SIZE) : 0.7625 * g_screen_w;
+    map_screen_point(x, y, z, center, 0.5 * g_screen_h, Parent(0));
     SetPos(album, x, y, z, 0);
     AttachScript(album, "general_menu", "general_menu");
+    if (collection)
+    {
+        SendMessage(album, TAG("OFFA"), 0.0, 0, 0, 0);
+    }
     SetPubVar(album, "manager", Self());
     SetPubVar(album, "focus", focus_glowfly);
     SetPubVar(album, "pad_enable", PAD_TRIANGLE | PAD_CROSS);
@@ -2533,16 +2542,33 @@ load_album(&album, mode, select)
     return count;
 }
 
-/* Creates the album item of album index: the default icon. */
+/* Keep the stock texture as a fallback while the shared item decodes a local cover. */
 create_album_item(path, index, count)
 {
     new item = CreatePlane(path);
     AttachScript(item, "album_item", "album_item");
+    if (g_album_mode == MUSIC_ALBUM_COLLECTION)
+    {
+        SetPubVar(item, "cover_size", MUSIC_COVER_SIZE);
+    }
     SetPubVar(item, "pad_enable", PAD_CIRCLE);
     SetOptionI(item, TAG("FDEG"), 1);
     SetColor(item, 1.0, 1.0, 1.0, 0.0);
     if (index >= 0 && index < count)
     {
+        new row = index - g_cd_items - g_pd_items;
+        if (g_album_mode == MUSIC_ALBUM_COLLECTION && row >= 0 && row < datGetNum())
+        {
+            new folder[256], cover[256];
+            folder[0] = 0;
+            datGetData(row, ALBUM_COL_URL, folder, 256);
+            if (music_cover_url(folder, cover))
+            {
+                SendMessage(item, TAG("TEX"), g_default_icon, 1.0, 1, 0);
+                SendMessageStr(item, TAG("DCDE"), cover);
+                return item;
+            }
+        }
         SendMessage(item, TAG("TEX"), g_default_icon, 1.0, 0, 0);
     }
     return item;
