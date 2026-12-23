@@ -14,7 +14,6 @@
 #include <unistd.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
-#include <sys/time.h>
 #include <sys/wait.h>
 #include "modules/player/hdp_common.h"
 #include "modules/player/libdatabase.h"
@@ -80,7 +79,7 @@
 
 /* Where the OpenMG core has its data. */
 #define OPENMG_DIR "/opt1/MusicCh/openmg"
-#define OPENMG_INIT_FILE "/opt1/MusicCh/.init" /* the core has been set up */
+#define OPENMG_OLD_DIR "/opt1/MusicCh/openmg.old" /* data that could not be repaired */
 
 /* A PCM file is converted in steps of pcmStep bytes, the first with this much more. */
 #define PCM_FIRST_STEP_EXTRA 4096
@@ -252,71 +251,27 @@ static int ScanPD(int index, int flags)
 	return 0;
 }
 
-/* Copies the file src to dst. */
-static void CopyFile(const char *src, const char *dst)
-{
-	char buf[512];
-	FILE *in = fopen(src, "rb");
-	FILE *out = fopen(dst, "wb");
-	size_t n;
-
-	if (in != NULL && out != NULL) {
-		while ((n = fread(buf, 1, sizeof(buf), in)) > 0)
-			fwrite(buf, 1, n, out);
-	}
-	if (in != NULL)
-		fclose(in);
-	if (out != NULL)
-		fclose(out);
-}
-
-/* Sets up the data of the OpenMG core. */
-static int SetUpCore(void)
-{
-	int ret = tc_setup(RIPPING_USAGE_RULE);
-
-	if (ret == TC_OK) {
-		close(creat(OPENMG_INIT_FILE, 0666));
-		sync();
-	}
-	return ret;
-}
-
 /*
- * Repairs the data of the OpenMG core after a failed tc_init. When they cannot be restored, the folder is put aside
- * under another name and a new one is set up from the initial data.
+ * Checks the data of the OpenMG core, which tc_init does not. They are signed with the inode and the change time of each
+ * file, so a copy of them does not verify. When they are missing or cannot be restored, they are put aside and set up;
+ * the folder ocm stays, as the core crashes on a truncated file there. A failure is ignored: without valid data the
+ * core still starts, and the tracks that are not compressed play.
  */
-static int RepairCore(void)
+static void PrepareCore(void)
 {
-	struct timeval tv;
-	char name[128];
-
 	if (tc_restore() != TC_ERR_SYSTEM_DATA)
-		return TC_OK;
-	if (access(OPENMG_INIT_FILE, R_OK) != 0)
-		return TC_ERR_SYSTEM_DATA;
-	gettimeofday(&tv, NULL);
-	srandom(tv.tv_sec + tv.tv_usec);
-	sprintf(name, OPENMG_DIR ".%u", (unsigned int)random());
-	rename(OPENMG_DIR, name);
-	mkdir(OPENMG_DIR, 0755);
-	mkdir(OPENMG_DIR "/ocm", 0755);
-	CopyFile("/opt0/bn/openmg/ocm/LG_init.ocm", OPENMG_DIR "/ocm/LG_init.ocm");
-	return SetUpCore();
+		return;
+	system("/bin/rm -rf " OPENMG_OLD_DIR);
+	mkdir(OPENMG_OLD_DIR, 0755);
+	if (rename(OPENMG_DIR "/etc", OPENMG_OLD_DIR "/etc") == 0
+	    && rename(OPENMG_DIR "/lib", OPENMG_OLD_DIR "/lib") == 0)
+		tc_setup(RIPPING_USAGE_RULE);
 }
 
-static int IsDirectory(const char *path)
-{
-	struct stat st;
-
-	return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
-}
-
-/* Loads the usbpd driver, opens the database and initializes the OpenMG core, setting it up when its data are missing. */
+/* Loads the usbpd driver, opens the database and starts the OpenMG core. */
 int OpenMGInit(void)
 {
 	int ret = TC_OK;
-	int setup = 0;
 	pid_t pid;
 
 	pdMachine = PD_MACHINE_OTHER;
@@ -326,25 +281,15 @@ int OpenMGInit(void)
 	waitpid(pid, NULL, 0);
 	pd_type.fd = -1;
 	pd_type.type = PD_NONE;
-	if (database_init() != 0 || !IsDirectory(OPENMG_DIR "/etc") || !IsDirectory(OPENMG_DIR "/lib")) {
-		ret = SetUpCore();
-		if (ret != TC_OK)
-			return ret;
-		setup = 1;
-	}
+	if (database_init() < 0)
+		return -1;
 	loggedIn = 0;
 	if (!coreInitialized) {
+		PrepareCore();
 		ret = tc_init();
 		if (ret != TC_OK) {
 			tc_fin();
-			ret = RepairCore();
-			if (ret != TC_OK)
-				return ret;
-			ret = tc_init();
-		}
-		if (setup) {
-			tc_fin();
-			tc_init();
+			return ret;
 		}
 		coreInitialized = 1;
 	}
