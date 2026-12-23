@@ -103,6 +103,8 @@ is_packed(str[])
     return str[0] <= 0 || str[0] > 255;
 }
 
+#include "music_cover.inc"
+
 /* Copies the packed or unpacked string src into dest, at most maxlen cells. */
 copy_string(dest[], src[], maxlen)
 {
@@ -836,6 +838,8 @@ create_label_item(parent, label[])
 }
 
 new g_focus_box; /* the box with the names of the song, the artist and the album */
+new g_jacket_shade[16];
+new g_collection_layout;
 
 /* Creates the box at x, y (a focus_box part) unless it exists. */
 create_focus_box(Float:x, Float:y)
@@ -845,7 +849,19 @@ create_focus_box(Float:x, Float:y)
         g_focus_box = CreateNull(Disp2D(0));
         SetPos(g_focus_box, x, y, 0.0, 0);
         SetOptionI(g_focus_box, TAG("ZSRT"), ZSORT_OVERLAY);
+        /* Follow the metadata during menu transitions. Feather the bottom edge. */
+        for (new i; g_collection_layout && i < sizeof g_jacket_shade; i++)
+        {
+            new band = CreatePlane(g_focus_box);
+            g_jacket_shade[i] = band;
+            /* Inherit the overlay layer, above the 3D jacket but before the labels. */
+            SetOptionI(band, TAG("ALPH"), BLEND_DARKEN);
+            SetPos(band, 0.0, i == 0 ? -96.0 : -71.0 + 2.0 * float(i), 0.0, 0);
+            SetLocalScale(band, float(MUSIC_COVER_SIZE), i == 0 ? 52.0 : 2.0, 0.0);
+            SetColor(band, 0.0, 0.0, 0.0, 0.0);
+        }
         AttachScript(g_focus_box, _, "focus_box");
+        SetPubVar(g_focus_box, "fixed_width_heads", g_collection_layout);
     }
 }
 
@@ -902,6 +918,16 @@ fade_box(Float:alpha, Float:duration, Float:red, Float:green, Float:blue)
     {
         SendMessage(g_focus_box, TAG("FADE"), alpha, duration, 0, 0);
         SendMessage(g_focus_box, TAG("FCOL"), red, green, blue, duration);
+        fade_jacket_shade(alpha, duration);
+    }
+}
+
+fade_jacket_shade(Float:alpha, Float:duration)
+{
+    for (new i; g_collection_layout && i < sizeof g_jacket_shade; i++)
+    {
+        new Float:opacity = 0.72 * (1.0 - float(i) / float(sizeof g_jacket_shade));
+        AnimColor(g_jacket_shade[i], 0.0, 0.0, 0.0, alpha * opacity, duration, 0.0, ANIM_FUNC_LINEAR);
     }
 }
 
@@ -1187,6 +1213,10 @@ new g_pd_tracks; /* the tracks of the portable device, -1 without one */
 new g_checkout_times; /* the check-out count of the selected track (PLAYER_GET_TRACK_INFO) */
 new g_bitrate; /* the bitrate of its compressed copy, BITRATE_* */
 new Float:g_jacket_pos[3];
+new Float:g_jacket_play_y;
+new Float:g_jacket_idle_y;
+/* Common horizontal center for the jacket, timer and playback controls. */
+const Float:PLAYER_CENTER_X = 0.7625;
 new Float:g_jacket_menu_pos[3];
 new g_shuffle_order[999];
 new g_shuffle_list[999]; /* the order of the tracks with shuffle on */
@@ -1423,6 +1453,7 @@ init_page()
     g_album = create_album(g_track_count < 0 ? 0 : g_track_count, autostart);
     g_buttons = create_toolbar(TOOLBAR_PLAYER);
     g_mode_buttons = create_toolbar(TOOLBAR_MODES);
+    g_collection_layout = g_album_mode == MUSIC_ALBUM_COLLECTION;
     g_jacket = create_jacket_panel();
     g_time_panel = create_time_panel();
     fade_time_panel(0.0, 0.0);
@@ -1466,9 +1497,7 @@ init_page()
     {
         SendMessage(g_active, TAG("FOCS"), TAG("FRST"), 0, 0, 0);
     }
-    new default_url[256];
-    get_tag_attr("IMG", "default_icon", "src", default_url, 256);
-    SendMessageStr(g_jacket, TAG("DCDE"), default_url);
+    load_album_jacket();
     set_aval_int("MediaWatcherFlag", 0);
     if (autostart >= 0)
     {
@@ -2945,6 +2974,7 @@ play_track(track)
         sleep;
     }
     playerExecCommand(PLAYER_PLAY, unit, first + 1, 0);
+    position_jacket(1);
     fade_time_panel(1.0, 500.0);
     update_toolbar(TOOLBAR_PLAYER);
     SetSystemParam(SYS_ENABLE_SE, 0);
@@ -2971,6 +3001,7 @@ stop_track()
     playerExecCommand(PLAYER_STOP, unit, 0, 0);
     SendMessage(g_meter, TAG("PROG"), -1, 0, 0, 0);
     fade_time_panel(0.0, 1000.0);
+    position_jacket(0);
     update_toolbar(TOOLBAR_PLAYER);
     SetSystemParam(SYS_ENABLE_SE, 1);
     SetSystemParam(SYS_ENABLE_BGM, 1);
@@ -3328,13 +3359,13 @@ create_toolbar(which)
             get_tag_attr("IMG", "fr", "src", fr_url, 64);
             get_tag_attr("IMG", "rec", "src", rec_url, 64);
             get_tag_attr("IMG", "pause", "src", pause_url, 64);
-            SetPos(toolbar, 0.7625 * g_screen_w, 0.7458 * g_screen_h, 0.0, 0);
+            SetPos(toolbar, PLAYER_CENTER_X * g_screen_w, 0.7458 * g_screen_h, 0.0, 0);
         }
         else
         {
             get_tag_attr("IMG", "shuffle", "src", play_url, 64);
             get_tag_attr("IMG", "repeat", "src", next_url, 64);
-            SetPos(toolbar, 0.7625 * g_screen_w, 0.805 * g_screen_h, 0.0, 0);
+            SetPos(toolbar, PLAYER_CENTER_X * g_screen_w, 0.805 * g_screen_h, 0.0, 0);
         }
         SetColor(toolbar, 0.215, 0.708, 0.999, 0.0);
         SetOptionI(toolbar, TAG("ZSRT"), ZSORT_OVERLAY);
@@ -3431,6 +3462,25 @@ create_update_button(which)
     return toolbar;
 }
 
+/* Collection tracks share one cover for the lifetime of the album page. */
+load_album_jacket()
+{
+    new url[256];
+    if (g_album_mode == MUSIC_ALBUM_COLLECTION)
+    {
+        new folder[256];
+        folder[0] = 0;
+        avalGetValue("ContentPath", 0, folder, 256);
+        if (music_cover_url(folder, url))
+        {
+            SendMessageStr(g_jacket, TAG("DCDE"), url);
+            return;
+        }
+    }
+    get_tag_attr("IMG", "default_icon", "src", url, 256);
+    SendMessageStr(g_jacket, TAG("DCDE"), url);
+}
+
 /* Creates the jacket panel, tinted with the color of the favorite album. */
 create_jacket_panel()
 {
@@ -3439,11 +3489,16 @@ create_jacket_panel()
         new Float:x;
         new Float:y;
         new Float:z;
-        map_screen_point(x, y, z, 0.7625 * g_screen_w, -25.0 + 0.5 * g_screen_h, Scene(0));
+        /* Reserve the timer strip only during playback. Map both before camera movement. */
+        map_screen_point(x, y, z, PLAYER_CENTER_X * g_screen_w, 0.5 * g_screen_h - 39.0, Scene(0));
+        g_jacket_play_y = y;
+        map_screen_point(x, y, z, PLAYER_CENTER_X * g_screen_w, 0.5 * g_screen_h - (g_collection_layout ? 15.0 : 25.0), Scene(0));
         g_jacket_pos[0] = x;
         g_jacket_pos[1] = y;
         g_jacket_pos[2] = z;
-        map_screen_point(x, y, z, 0.7625 * g_screen_w, 0.5 * g_screen_h, Scene(0));
+        g_jacket_idle_y = y;
+        /* Options has no timer. Keep all four edges clear of the metadata shade. */
+        map_screen_point(x, y, z, PLAYER_CENTER_X * g_screen_w, 0.5 * g_screen_h + (g_collection_layout ? 30.0 : 0.0), Scene(0));
         g_jacket_menu_pos[0] = x;
         g_jacket_menu_pos[1] = y;
         g_jacket_menu_pos[2] = z;
@@ -3473,10 +3528,11 @@ create_jacket_panel()
 
 /*
  * Runs on the jacket panel (argument color: a favorite color, -1 for none): shows the image of the url of "DCDE",
- * fitted in 256 pixels; "FADE" (alpha) fades it once shown.
+ * fitted behind the track details and above the timer. "FADE" fades it once shown.
  */
 public jacket_panel_main()
 {
+    new decoding;
     new color = -1;
     new is_tm2;
     new arg[64];
@@ -3524,25 +3580,35 @@ public jacket_panel_main()
                     is_tm2 = 0;
                     imgDecStart(url, floatround(256.0, 0), floatround(256.0, 0), 0, 100, 0);
                 }
+                decoding = 1;
                 shown = 0;
             }
         }
+        /* A completed decode is consumed once. Polling it again reports failure. */
+        if (!decoding)
+        {
+            sleep;
+            continue;
+        }
         new status = is_tm2 ? poll_image_decode() : imgDecSync();
+        if (status != IMG_BUSY)
+        {
+            decoding = 0;
+        }
+        if (!is_tm2 && status == IMG_FAILED)
+        {
+            get_tag_attr("IMG", "default_icon", "src", url, 256);
+            is_tm2 = 1;
+            start_image_decode2(url);
+            decoding = 1;
+        }
         if (status == IMG_DONE)
         {
             SetTexture(self, imgTexID(), 0, -1);
             new Float:aspect = 1.0 * imgTexOrgWidth() / imgTexOrgHeight();
-            if (aspect > 1.0)
-            {
-                width = 256.0;
-                height = 256.0 / aspect;
-            }
-            else
-            {
-                width = 256.0 * aspect;
-                height = 256.0;
-            }
-            depth = 256.0;
+            depth = is_tm2 ? 256.0 : float(MUSIC_COVER_SIZE);
+            width = aspect > 1.0 ? depth : depth * aspect;
+            height = aspect > 1.0 ? depth / aspect : depth;
             shown = 1;
             AnimColor(self, red, green, blue, 1.0, 300.0, 0.0, ANIM_FUNC_LINEAR);
             SetLocalScale(self, width, height, depth);
@@ -3667,7 +3733,7 @@ update_track_info()
 create_time_panel()
 {
     new panel = CreateNull(Disp2D(0));
-    SetPos(panel, 0.7625 * g_screen_w, 0.703125 * g_screen_h, 0.0, 0);
+    SetPos(panel, PLAYER_CENTER_X * g_screen_w, 0.703125 * g_screen_h + (g_collection_layout ? 6.0 : 0.0), 0.0, 0);
     new label = CreateLabel(panel);
     SetPos(label, -52.0, -18.0, 0.0, 0);
     SetColor(label, 1.0, 1.0, 1.0, 0.0);
@@ -3957,6 +4023,22 @@ fade_toolbars(Float:alpha, Float:duration)
     }
 }
 
+position_jacket(playing)
+{
+    if (!g_collection_layout || !g_jacket)
+    {
+        return;
+    }
+    new Float:y = playing ? g_jacket_play_y : g_jacket_idle_y;
+    if (y == g_jacket_pos[1])
+    {
+        return;
+    }
+    g_jacket_pos[1] = y;
+    AnimMoveHermite(g_jacket, g_jacket_pos[0], y, g_jacket_pos[2], 350.0,
+            playing ? 0.0 : 650.0, ANIM_FUNC_EXPONENT, 1.0);
+}
+
 /* Fades the time label, the time bar and the sound scopes to alpha. */
 fade_time_panel(Float:alpha, Float:duration)
 {
@@ -3991,6 +4073,7 @@ slide_camera(dir)
         SetPos(g_focus_box, 0.7625 * g_screen_w, -25.0 + 0.4911 * g_screen_h, 0.0, 0);
         AnimMoveHermite(g_focus_box, 0.30625 * g_screen_w, 0.4911 * g_screen_h, 0.0, 750.0, 0.0, ANIM_FUNC_EXPONENT,
                 1.0);
+        fade_jacket_shade(0.0, 180.0);
         AnimMoveHermite(g_jacket, g_jacket_menu_pos[0], g_jacket_menu_pos[1], g_jacket_menu_pos[2], 750.0, 0.0,
                 ANIM_FUNC_EXPONENT, 1.0);
     }
@@ -4010,6 +4093,7 @@ center_camera(from_menu)
         SetPos(g_focus_box, 0.30625 * g_screen_w, 0.4911 * g_screen_h, 0.0, 0);
         AnimMoveHermite(g_focus_box, 0.7625 * g_screen_w, -25.0 + 0.4911 * g_screen_h, 0.0, 750.0, 0.0,
                 ANIM_FUNC_EXPONENT, 1.0);
+        fade_jacket_shade(1.0, 750.0);
         AnimMoveHermite(g_jacket, g_jacket_pos[0], g_jacket_pos[1], g_jacket_pos[2], 750.0, 0.0, ANIM_FUNC_EXPONENT,
                 1.0);
     }
