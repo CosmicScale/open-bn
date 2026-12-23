@@ -838,7 +838,9 @@ create_label_item(parent, label[])
 }
 
 new g_focus_box; /* the box with the names of the song, the artist and the album */
-new g_jacket_shade[16];
+new g_jacket_shade[5];
+const Float:JACKET_IDLE_OFFSET = 15.0;
+const Float:JACKET_PLAY_OFFSET = 39.0;
 new g_collection_layout;
 
 /* Creates the box at x, y (a focus_box part) unless it exists. */
@@ -849,17 +851,16 @@ create_focus_box(Float:x, Float:y)
         g_focus_box = CreateNull(Disp2D(0));
         SetPos(g_focus_box, x, y, 0.0, 0);
         SetOptionI(g_focus_box, TAG("ZSRT"), ZSORT_OVERLAY);
-        /* Follow the metadata during menu transitions. Feather the bottom edge. */
+        /* Overlap edge-faded planes so the shade tapers below the last label. */
         for (new i; g_collection_layout && i < sizeof g_jacket_shade; i++)
         {
             new band = CreatePlane(g_focus_box);
             g_jacket_shade[i] = band;
-            /* Inherit the overlay layer, above the 3D jacket but before the labels. */
             SetOptionI(band, TAG("ALPH"), BLEND_DARKEN);
-            SetPos(band, 0.0, i == 0 ? -96.0 : -71.0 + 2.0 * float(i), 0.0, 0);
-            SetLocalScale(band, float(MUSIC_COVER_SIZE), i == 0 ? 52.0 : 2.0, 0.0);
+            SetOptionI(band, TAG("FDEG"), 1);
             SetColor(band, 0.0, 0.0, 0.0, 0.0);
         }
+        position_shade(JACKET_IDLE_OFFSET, 0.0, 0.0);
         AttachScript(g_focus_box, _, "focus_box");
         SetPubVar(g_focus_box, "fixed_width_heads", g_collection_layout);
     }
@@ -918,16 +919,16 @@ fade_box(Float:alpha, Float:duration, Float:red, Float:green, Float:blue)
     {
         SendMessage(g_focus_box, TAG("FADE"), alpha, duration, 0, 0);
         SendMessage(g_focus_box, TAG("FCOL"), red, green, blue, duration);
-        fade_jacket_shade(alpha, duration);
+        fade_jacket_shade(alpha, duration, 0.0);
     }
 }
 
-fade_jacket_shade(Float:alpha, Float:duration)
+fade_jacket_shade(Float:alpha, Float:duration, Float:delay)
 {
+    /* Five layers at 22.5% give about 72% opacity at the darkest point. */
     for (new i; g_collection_layout && i < sizeof g_jacket_shade; i++)
     {
-        new Float:opacity = 0.72 * (1.0 - float(i) / float(sizeof g_jacket_shade));
-        AnimColor(g_jacket_shade[i], 0.0, 0.0, 0.0, alpha * opacity, duration, 0.0, ANIM_FUNC_LINEAR);
+        AnimColor(g_jacket_shade[i], 0.0, 0.0, 0.0, alpha * 0.225, duration, delay, ANIM_FUNC_LINEAR);
     }
 }
 
@@ -3490,9 +3491,9 @@ create_jacket_panel()
         new Float:y;
         new Float:z;
         /* Reserve the timer strip only during playback. Map both before camera movement. */
-        map_screen_point(x, y, z, PLAYER_CENTER_X * g_screen_w, 0.5 * g_screen_h - 39.0, Scene(0));
+        map_screen_point(x, y, z, PLAYER_CENTER_X * g_screen_w, 0.5 * g_screen_h - JACKET_PLAY_OFFSET, Scene(0));
         g_jacket_play_y = y;
-        map_screen_point(x, y, z, PLAYER_CENTER_X * g_screen_w, 0.5 * g_screen_h - (g_collection_layout ? 15.0 : 25.0), Scene(0));
+        map_screen_point(x, y, z, PLAYER_CENTER_X * g_screen_w, 0.5 * g_screen_h - (g_collection_layout ? JACKET_IDLE_OFFSET : 25.0), Scene(0));
         g_jacket_pos[0] = x;
         g_jacket_pos[1] = y;
         g_jacket_pos[2] = z;
@@ -4023,6 +4024,29 @@ fade_toolbars(Float:alpha, Float:duration)
     }
 }
 
+/* Match the projected jacket top in focus-box coordinates. The bottom stays
+ * anchored to the labels as the jacket moves to make room for the timer. */
+position_shade(Float:offset, Float:duration, Float:delay)
+{
+    new Float:side = float(MUSIC_COVER_SIZE);
+    new Float:top = (0.5 - 0.4911) * g_screen_h + 25.0 - offset - 0.5 * side;
+    for (new i; g_collection_layout && i < sizeof g_jacket_shade; i++)
+    {
+        new Float:height = -71.0 + 7.0 * float(i) - top;
+        new Float:y = top + 0.5 * height;
+        if (duration == 0.0)
+        {
+            SetPos(g_jacket_shade[i], 0.0, y, 0.0, 0);
+            SetLocalScale(g_jacket_shade[i], side, height, 0.0);
+        }
+        else
+        {
+            AnimMoveHermite(g_jacket_shade[i], 0.0, y, 0.0, duration, delay, ANIM_FUNC_EXPONENT, 1.0);
+            AnimScale(g_jacket_shade[i], side, height, 0.0, duration, delay, ANIM_FUNC_EXPONENT);
+        }
+    }
+}
+
 position_jacket(playing)
 {
     if (!g_collection_layout || !g_jacket)
@@ -4035,6 +4059,7 @@ position_jacket(playing)
         return;
     }
     g_jacket_pos[1] = y;
+    position_shade(playing ? JACKET_PLAY_OFFSET : JACKET_IDLE_OFFSET, 350.0, playing ? 0.0 : 650.0);
     AnimMoveHermite(g_jacket, g_jacket_pos[0], y, g_jacket_pos[2], 350.0,
             playing ? 0.0 : 650.0, ANIM_FUNC_EXPONENT, 1.0);
 }
@@ -4057,6 +4082,18 @@ fade_time_panel(Float:alpha, Float:duration)
     }
 }
 
+/* Use the same label anchor on both legs of the Options transition. */
+options_header_pos(&Float:x, &Float:y)
+{
+    x = 0.30625 * g_screen_w;
+    y = 0.4911 * g_screen_h;
+    if (g_collection_layout)
+    {
+        x += 20.0;
+        y -= 14.0;
+    }
+}
+
 /* Moves the camera to the left (dir 0, fading the box) or to the right with the box and the jacket panel. */
 slide_camera(dir)
 {
@@ -4071,9 +4108,11 @@ slide_camera(dir)
         AnimMoveHermite(Camera(0), 300.0, 0.0, 0.0, 750.0, 0.0, ANIM_FUNC_EXPONENT, 1.0);
         AnimMoveHermite(camera_focus, 300.0, 0.0, -100.0, 750.0, 0.0, ANIM_FUNC_EXPONENT, 1.0);
         SetPos(g_focus_box, 0.7625 * g_screen_w, -25.0 + 0.4911 * g_screen_h, 0.0, 0);
-        AnimMoveHermite(g_focus_box, 0.30625 * g_screen_w, 0.4911 * g_screen_h, 0.0, 750.0, 0.0, ANIM_FUNC_EXPONENT,
+        new Float:x, Float:y;
+        options_header_pos(x, y);
+        AnimMoveHermite(g_focus_box, x, y, 0.0, 750.0, 0.0, ANIM_FUNC_EXPONENT,
                 1.0);
-        fade_jacket_shade(0.0, 180.0);
+        fade_jacket_shade(0.0, 80.0, 0.0);
         AnimMoveHermite(g_jacket, g_jacket_menu_pos[0], g_jacket_menu_pos[1], g_jacket_menu_pos[2], 750.0, 0.0,
                 ANIM_FUNC_EXPONENT, 1.0);
     }
@@ -4090,10 +4129,12 @@ center_camera(from_menu)
     }
     else
     {
-        SetPos(g_focus_box, 0.30625 * g_screen_w, 0.4911 * g_screen_h, 0.0, 0);
+        new Float:x, Float:y;
+        options_header_pos(x, y);
+        SetPos(g_focus_box, x, y, 0.0, 0);
         AnimMoveHermite(g_focus_box, 0.7625 * g_screen_w, -25.0 + 0.4911 * g_screen_h, 0.0, 750.0, 0.0,
                 ANIM_FUNC_EXPONENT, 1.0);
-        fade_jacket_shade(1.0, 750.0);
+        fade_jacket_shade(1.0, 200.0, 650.0);
         AnimMoveHermite(g_jacket, g_jacket_pos[0], g_jacket_pos[1], g_jacket_pos[2], 750.0, 0.0, ANIM_FUNC_EXPONENT,
                 1.0);
     }
