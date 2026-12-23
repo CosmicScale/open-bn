@@ -41,6 +41,8 @@ is_packed(str[])
     return str[0] <= 0 || str[0] > 255;
 }
 
+#include "music_cover.inc"
+
 /* Copies the packed or unpacked string src into dest, at most maxlen cells. */
 copy_string(dest[], src[], maxlen)
 {
@@ -711,9 +713,7 @@ load_texture(url[], tex_w, tex_h, dec_mode)
     {
         return 0;
     }
-    new path[256];
-    sprintf(path, url);
-    imgDecStart(path, tex_w, tex_h, dec_mode, 100, 0);
+    imgDecStart(url, tex_w, tex_h, dec_mode, 100, 0);
     new status = wait_image_decode();
     if (IMG_DONE != status)
     {
@@ -1085,7 +1085,7 @@ fill_info_item(manager, item, side, mode, index, group[], text[])
 
 new g_icon_url[64];
 
-/* Shows the default icon of a track or an album; adds no menu items. */
+/* Collection tracks share the player cover. Keep the stock icon on decode failure. */
 load_music_info(side, result, mode, title[], group[], id[], &selected)
 {
     thumb = CreatePlane(Disp2D(0));
@@ -1094,6 +1094,24 @@ load_music_info(side, result, mode, title[], group[], id[], &selected)
     new channel_mode = get_aval_int("MusicChannelMode");
     if (channel_mode == CHANNEL_TRACK)
     {
+        if (get_aval_int("MusicAlbumMode") == MUSIC_ALBUM_COLLECTION)
+        {
+            new folder[256], url[256];
+            folder[0] = 0;
+            avalGetValue("ContentPath", 0, folder, 256);
+            if (music_cover_url(folder, url))
+            {
+                new tex = load_texture(url, 256, 256, 0);
+                if (tex)
+                {
+                    SetOptionI(thumb, TAG("FDEG"), 1);
+                    new Float:aspect = 1.0 * imgTexOrgWidth() / imgTexOrgHeight();
+                    SendMessage(thumb, TAG("TEX"), tex, aspect, 0, 0);
+                    AnimColor(thumb, 1.0, 1.0, 1.0, 1.0, 400.0, 0.0, ANIM_FUNC_LINEAR);
+                    return;
+                }
+            }
+        }
         get_tag_attr("IMG", "default_icon_track", "src", g_icon_url, 64);
     }
     else
