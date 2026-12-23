@@ -4037,12 +4037,13 @@ position_shade(Float:offset, Float:duration, Float:delay)
         if (duration == 0.0)
         {
             SetPos(g_jacket_shade[i], 0.0, y, 0.0, 0);
-            SetLocalScale(g_jacket_shade[i], side, height, 0.0);
+            /* AnimScale multiplies any local geometry scale. Size the plane only once. */
+            SetScale(g_jacket_shade[i], side, height, 1.0);
         }
         else
         {
             AnimMoveHermite(g_jacket_shade[i], 0.0, y, 0.0, duration, delay, ANIM_FUNC_EXPONENT, 1.0);
-            AnimScale(g_jacket_shade[i], side, height, 0.0, duration, delay, ANIM_FUNC_EXPONENT);
+            AnimScale(g_jacket_shade[i], side, height, 1.0, duration, delay, ANIM_FUNC_EXPONENT);
         }
     }
 }
