@@ -224,7 +224,10 @@ static void WaitForStream(void)
 	}
 }
 
-/* Reads the first sectors of the stream. Returns 1, 0 when there are none yet, or -1 on an error. */
+/*
+ * Reads the first sectors of the stream. Returns 1, 0 when there are none yet, or -1 on an error. The Q subchannel is
+ * read only once there are some: until then the drive may be seeking, and gives the position it had before.
+ */
 static int FirstRead(void)
 {
 	int skip;
@@ -233,11 +236,11 @@ static int FirstRead(void)
 	streamReq.buf = pcmBuf;
 	if (StreamCommand(CDP_STREAM_READ) < 0)
 		return -1;
-	ReadSubQ();
 	if (streamReq.result <= 0) {
 		usleep(10000);
 		return 0;
 	}
+	ReadSubQ();
 	skip = stats.skip_first ? CD_FRAMESIZE_RAW : 0;
 	dspQueuePcm(pcmBuf + skip, streamReq.result - skip);
 	stats.skip_first = 0;
