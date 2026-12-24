@@ -46,6 +46,7 @@ new Float:g_fade_time = 600.0;
 public pad_enable; /* the buttons (PAD_*) the item answers, shown in the pad help */
 public padhelp; /* the pad help buttons of pad_enable */
 public focus; /* the focus plane */
+public cover_size; /* optional fitted side in pixels, zero keeps the original size */
 new g_focused_index = -2;
 
 /* Sleeps until a message msg arrives. */
@@ -245,9 +246,10 @@ handle_messages(index)
 
 new g_last_focused_index = -2; /* g_focused_index of the previous frame */
 
-/* Sets the texture of the item, of width / height aspect, fitted in 256 pixels. */
+/* Preserve the image aspect ratio when fitting it to the requested square. */
 set_cover(tex, Float:aspect)
 {
+    new Float:side = cover_size > 0 ? float(cover_size) : 256.0;
     SetTexture(Self(), tex, 0, -1);
     if (0.0 == aspect)
     {
@@ -255,11 +257,11 @@ set_cover(tex, Float:aspect)
     }
     if (aspect > 1.0)
     {
-        SetLocalScale(Self(), 256.0, 256.0 / aspect, 256.0);
+        SetLocalScale(Self(), side, side / aspect, side);
     }
     else
     {
-        SetLocalScale(Self(), 256.0 * aspect, 256.0, 256.0);
+        SetLocalScale(Self(), side * aspect, side, side);
     }
 }
 

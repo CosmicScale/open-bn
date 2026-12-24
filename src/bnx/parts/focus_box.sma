@@ -53,6 +53,7 @@ public Float:line_alpha = 1.0; /* set by "FAD0"; the box does not use it */
 public Float:head_alpha = 1.0; /* of the head captions, set by "FAD1" */
 public Float:foot_alpha = 1.0; /* also of the video icon and the image */
 public Float:icon_alpha = 1.0; /* of the icons, set by "FAD3" */
+public fixed_width_heads; /* Music player uses native clipping at normal glyph width. */
 public focus; /* the focus frame */
 new Float:g_tint_r = 1.0; /* multiplies the colors below */
 new Float:g_tint_g = 1.0;
@@ -251,6 +252,13 @@ set_head(index, text[])
         SetOptionI(g_heads[index], TAG("FSIZ"), g_head_font_sizes[index]);
         SetOptionI(g_heads[index], TAG("ALPH"), BLEND_ADD);
     }
+    if (fixed_width_heads)
+    {
+        /* Draw after the jacket shade even while the box is fading. */
+        SetOptionI(g_heads[index], TAG("ZSRT"), ZSORT_OVERLAY);
+        SetOptionI(g_heads[index], TAG("W64 "), 233 * 64);
+        SetLocalScale(g_heads[index], 1.0, 1.0, 1.0);
+    }
     SetOptionS(g_heads[index], TAG("UTF8"), text);
     {
         new Float:color[4];
@@ -268,7 +276,7 @@ set_head(index, text[])
         sleep;
         continue;
     }
-    if (float(rect[3] >> 6) > 233.0)
+    if (!fixed_width_heads && float(rect[3] >> 6) > 233.0)
     {
         if (0.6 * float(rect[3] >> 6) >= 233.0)
         {

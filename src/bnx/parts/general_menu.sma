@@ -52,6 +52,7 @@ send_focus(obj, target, z_offset, Float:sharp, Float:extra_w, Float:extra_h, Flo
 public manager; /* the object that creates the items and is told of focus moves and presses */
 public focus; /* the focus object */
 public scroll_top; /* the index of the first item of the page */
+public wrap_albums; /* opt in for the horizontal Music Collection only */
 new g_page_size; /* slots on the page, columns times rows */
 new g_margin_before; /* slots before and after the page, for items scrolling in and out */
 new g_margin_after;
@@ -223,6 +224,23 @@ Float:scroll_to(target)
     {
         return -1.0;
     }
+    /* Rebase the visible window at the seam so only one slot moves.
+     * Only ITEM and INIT need physical collection indices. */
+    new ring = wrap_albums && g_list_count > 2;
+    if (ring && listSize())
+    {
+        new shift;
+        if (g_focused == 0 && target == g_list_count - 1)
+        {
+            shift = g_list_count;
+        }
+        else if (g_focused == g_list_count - 1 && target == 0)
+        {
+            shift = -g_list_count;
+        }
+        g_top_index += shift;
+        g_focused += shift;
+    }
     new row_start = g_columns * (target / g_columns);
     for (; ; )
     {
@@ -253,7 +271,7 @@ Float:scroll_to(target)
             Destroy(item);
             listRemoveAt(0);
             g_scroll_dir = SCROLL_DIR_FORWARD;
-            if (g_top_index < 0)
+            if (!ring && g_top_index < 0)
             {
                 g_blanks_before--;
             }
@@ -273,7 +291,7 @@ Float:scroll_to(target)
             Destroy(item);
             listRemoveAt(listSize() - 1);
             g_scroll_dir = SCROLL_DIR_BACKWARD;
-            if (index >= g_list_count)
+            if (!ring && index >= g_list_count)
             {
                 g_blanks_after--;
             }
@@ -285,6 +303,10 @@ Float:scroll_to(target)
             printf("---------- 4 --------- %d\n", g_top_index);
             new index = g_top_index - 1;
             new item;
+            if (ring)
+            {
+                index = (index + g_list_count) % g_list_count;
+            }
             SendMessage(manager, TAG("ITEM"), Self(), g_path, index, 0);
             wait_message(TAG("ITEM"), item);
             if (index < 0)
@@ -319,6 +341,10 @@ Float:scroll_to(target)
             printf("---------- 5 ---------- %d\n", g_top_index);
             new index = g_top_index + listSize();
             new item;
+            if (ring)
+            {
+                index = (index + g_list_count) % g_list_count;
+            }
             SendMessage(manager, TAG("ITEM"), Self(), g_path, index, 0);
             wait_message(TAG("ITEM"), item);
             if (index < 0)
@@ -706,6 +732,10 @@ public general_menu()
                 {
                     g_next_select = select + step_left;
                 }
+                else if (wrap_albums && g_item_count > 1 && step_left == 1)
+                {
+                    g_next_select = 0;
+                }
                 goto count_repeat;
             }
             if (g_repeat_wait <= 0 && held & PAD_RIGHT)
@@ -732,6 +762,10 @@ public general_menu()
                 else if (select + step_right >= 0 && select + step_right < g_item_count)
                 {
                     g_next_select = select + step_right;
+                }
+                else if (wrap_albums && g_item_count > 1 && step_right == -1)
+                {
+                    g_next_select = g_item_count - 1;
                 }
                 goto count_repeat;
             }
