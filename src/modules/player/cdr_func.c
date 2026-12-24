@@ -51,6 +51,8 @@ static struct {
 	int track;           /* percent of the current track */
 	int progress;        /* percent of the whole job */
 	volatile int cancel;
+	volatile int reading; /* the thread is in ReadAudio */
+	pthread_t thread;
 	char dir[1024];
 	char path[1100];
 	struct cdrom_read_audio ra;
@@ -91,6 +93,17 @@ static int ReadToc(struct cdrom_tochdr *hdr, struct cdrom_tocentry *ent)
 	return 0;
 }
 
+/* Reads cdrip.ra. Returns 0, or -1; CdRippingCancel cuts it short. */
+static int ReadAudio(void)
+{
+	int ret;
+
+	cdrip.reading = 1;
+	ret = ioctl(cdrip.fd, CDROMREADAUDIO, &cdrip.ra);
+	cdrip.reading = 0;
+	return ret;
+}
+
 /* Slows the drive down and closes it. */
 static int CdStop(void)
 {
@@ -100,7 +113,7 @@ static int CdStop(void)
 	if (ioctl(cdrip.fd, CDROM_SELECT_SPEED, CDRIP_SPEED_SLOW) >= 0) {
 		cdrip.ra.addr.lba = cdrip.toc[0].cdte_addr.lba;
 		cdrip.ra.nframes = CDRIP_BLOCK;
-		ioctl(cdrip.fd, CDROMREADAUDIO, &cdrip.ra);
+		ReadAudio();
 	}
 	close(cdrip.fd);
 	cdrip.fd = -1;
@@ -113,7 +126,7 @@ static int ReadBlock(int tries)
 	int i;
 
 	for (i = 0; i < tries && !cdrip.cancel; i++) {
-		if (ioctl(cdrip.fd, CDROMREADAUDIO, &cdrip.ra) == 0)
+		if (ReadAudio() == 0)
 			return 0;
 		printf("CDROMREADAUDIO error SECTOR = %d LENGTH = %d (try %d)\n", cdrip.ra.addr.lba, cdrip.ra.nframes,
 		    i + 1);
@@ -398,8 +411,6 @@ static void *CdRippingThread(void *arg)
  */
 int CdRippingStart(char *dir)
 {
-	pthread_t thread;
-
 	if (CdRippingActive()) {
 		return -1;
 	}
@@ -414,12 +425,12 @@ int CdRippingStart(char *dir)
 	strcpy(cdrip.dir, dir);
 	mkdir(cdrip.dir, 0755);
 	signal(SIGTERM, HandleSigterm);
-	if (pthread_create(&thread, NULL, CdRippingThread, NULL) != 0) {
+	if (pthread_create(&cdrip.thread, NULL, CdRippingThread, NULL) != 0) {
 		DeleteAlbumFolder(cdrip.dir);
 		cdrip.status = CDRIP_FAILED;
 		return -1;
 	}
-	pthread_detach(thread);
+	pthread_detach(cdrip.thread);
 	return 0;
 }
 
@@ -437,7 +448,10 @@ void CdRippingGetStat(int *status, int *track, int *progress)
 	*progress = cdrip.progress;
 }
 
-/* Cancels the ripping and waits for its end. Returns -1 when none is running. */
+/*
+ * Cancels the ripping and waits for its end. Returns -1 when none is running. The driver tries many times what it
+ * cannot read, which may take minutes: a signal makes it give up after the current try.
+ */
 int CdRippingCancel(void)
 {
 	if (!CdRippingActive()) {
@@ -445,6 +459,8 @@ int CdRippingCancel(void)
 	}
 	cdrip.cancel = 1;
 	do {
+		if (cdrip.reading)
+			pthread_kill(cdrip.thread, SIGTERM);
 		usleep(10000);
 	} while (CdRippingActive());
 	return 0;
