@@ -271,7 +271,7 @@ main()
     {
         g_cursor = g_first_item = atoi(g_args);
     }
-    g_cursor = g_first_item = clamp(g_first_item, ITEM_GUIDE, ITEM_README);
+    g_cursor = g_first_item = clamp(g_first_item, ITEM_WHATSNEW, ITEM_README);
     init_guide_links2();
     create_menu();
     SetSystemParam(SYS_PADHELP, PADHELP_CIRCLE | PADHELP_CROSS);
@@ -306,7 +306,7 @@ main()
                 sndSePlay(SE_CURSOR);
                 if (g_cursor == ITEM_WHATSNEW)
                 {
-                    SetSystemParam(SYS_PADHELP, PADHELP_CROSS);
+                    SetSystemParam(SYS_PADHELP, PADHELP_CIRCLE | PADHELP_CROSS);
                 }
                 else
                 {
@@ -330,7 +330,7 @@ main()
                 sndSePlay(SE_CURSOR);
                 if (g_cursor == ITEM_WHATSNEW)
                 {
-                    SetSystemParam(SYS_PADHELP, PADHELP_CROSS);
+                    SetSystemParam(SYS_PADHELP, PADHELP_CIRCLE | PADHELP_CROSS);
                 }
                 else
                 {
@@ -344,7 +344,7 @@ main()
                 set_focus(g_focus, g_focused, 0, 0.5, 60.0, 60.0, 100.0, 1, 1);
             }
         }
-        else if (pressed & PAD_CIRCLE && ITEM_WHATSNEW != g_cursor)
+        else if (pressed & PAD_CIRCLE)
         {
             sndSePlay(SE_OPEN);
             for (new i; i < 5; i++)
@@ -423,8 +423,8 @@ create_menu()
     {
         SetColor(g_items[i], g_item_color[0], g_item_color[1], g_item_color[2], g_item_color[3]);
     }
-    SetColor(g_items[1], g_item_color[0], g_item_color[1], g_item_color[2], g_dim_alpha);
+    SetColor(g_items[1], g_item_color[0], g_item_color[1], g_item_color[2], g_item_color[3]);
     SetColor(g_items[4], g_item_color[0], g_item_color[1], g_item_color[2], g_item_color[3]);
     SetColor(g_update_labels[0], g_update_color[0], g_update_color[1], g_update_color[2], g_update_color[3]);
-    SetColor(g_update_labels[0], g_update_color[0], g_update_color[1], g_update_color[2], g_dim_alpha);
+    SetColor(g_update_labels[0], g_update_color[0], g_update_color[1], g_update_color[2], g_update_color[3]);
 }

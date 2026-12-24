@@ -134,7 +134,7 @@ enum
     RINGMOVE_RETURN /* back to the top page: the planes gather, then RINGMOVE_MAIN */
 };
 
-new Float:g_ring0_color[4] = {1.0, 1.0, 1.0, 0.125};
+new Float:g_ring0_color[4] = {1.0, 1.0, 1.0, 1.0};
 new Float:g_ring_default_color[4] = {1.0, 1.0, 1.0, 1.0};
 new Float:g_default_menu_pos[5] = {130.0, 160.0, 0.0, 3.0};
 new Float:g_screen_z = 500.0;   /* distance of the screen plane from the camera */
@@ -1087,10 +1087,7 @@ spin_rings()
     }
     for (new ring; ring < 4; ring++)
     {
-        if (0 == ring)
-        {
-            continue;
-        }
+
         for (new plane; plane < g_menu_num[ring]; plane++)
         {
             if (g_ring_rot[ring][2] > 3.141593)
