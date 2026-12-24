@@ -12,6 +12,9 @@
 #include <sys/ioctl.h>
 #include "input/scerm2.h"
 
+/* The request of the remote driver that reads the IR feature byte. */
+#define RM2_IOC_GETIRFEATURE _IOR('v', 1, int)
+
 typedef struct {
 	/* 0x00 */ int opened;
 	/* 0x04 */ int portOpen;
@@ -153,7 +156,7 @@ static int rm2_rpc_call(void *client, int fno, int mode, Rm2Req *req, int ssize,
 				fprintf(stderr, "sceRm2Lib: sceRm2GetIRFeature: failed to get irfeature\n");
 			return 0;
 		}
-		if (ioctl(sceRm2Lib_ctx.fd, 0x40047601, &req->byteArg) != 0) {
+		if (ioctl(sceRm2Lib_ctx.fd, RM2_IOC_GETIRFEATURE, &req->byteArg) != 0) {
 			perror("sceRm2GetIRFeature: ");
 			return 0;
 		}

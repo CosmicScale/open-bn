@@ -1,0 +1,13 @@
+# Data taken from the original player.so at build time (never committed): tools/build.py cuts each row
+# from the module tools/fetch.py extracts and writes assets/modules/player/<file>, which the source
+# includes with a path relative to itself. Same format as config/assets.txt:
+#   name | address in player.so | bytes | file in assets/modules/player/
+
+# The EKBs, the device SAL and the security files (certificate, device node key, EKB) the OpenMG core
+# installs on its first setup (src/modules/player/tcore/tc_setup_ekb.c and tc_setup_service_data.c).
+tc_pd_ekb_00010001 | 0x600DE170 | 684   | tcore/tc_pd_ekb_00010001.inc
+tc_pd_ekb_00010002 | 0x600DE41C | 516   | tcore/tc_pd_ekb_00010002.inc
+tc_pd_device_sal   | 0x600DE620 | 14866 | tcore/tc_pd_device_sal.inc
+tc_cert_import     | 0x600E2090 | 278   | tcore/tc_cert_import.inc
+tc_dnk_import      | 0x600E21A8 | 10749 | tcore/tc_dnk_import.inc
+tc_ekb_import      | 0x600E4BA8 | 4396  | tcore/tc_ekb_import.inc

@@ -38,10 +38,13 @@
 static int g_fileState = 0;
 static thFileOperation *g_fileJob = 0;
 
-/* Filled by ioctl 0x53E0 on /dev/sda (80 bytes). */
+/* A request of the SCSI layer that the kit's header does not have, for /dev/sda: the state of the device. */
+#define SCSI_IOCTL_GET_DEVICE_INTERNAL_STATE 0x53E0
+
+/* Filled by SCSI_IOCTL_GET_DEVICE_INTERNAL_STATE (80 bytes). */
 struct UsbStat {
 	/* 0x00 */ char pad0[20];
-	/* 0x14 */ int present;
+	/* 0x14 */ int changed; /* the medium is not the one of before */
 	/* 0x18 */ char pad24[56];
 }; /* size = 0x50 */
 
@@ -304,7 +307,7 @@ static cell AMX_NATIVE_CALL n_fileGetFreeSize(AMX *amx, cell *params)
 	return 0;
 }
 
-/* fileGetUSBStat(&present): 1 when a USB storage device is attached. */
+/* fileGetUSBStat(&changed): 1 when the medium of the USB storage device has changed, 0 also without a device. */
 static cell AMX_NATIVE_CALL n_fileGetUSBStat(AMX *amx, cell *params)
 {
 	UsbStat st;
@@ -317,8 +320,8 @@ static cell AMX_NATIVE_CALL n_fileGetUSBStat(AMX *amx, cell *params)
 	stat = 0;
 	fd = open(dev, O_RDONLY | O_NONBLOCK);
 	if (fd > 0) {
-		ioctl(fd, 0x53E0, &st);
-		stat = st.present != 0;
+		ioctl(fd, SCSI_IOCTL_GET_DEVICE_INTERNAL_STATE, &st);
+		stat = st.changed != 0;
 	}
 	if (amx_GetAddr(amx, params[1], &cptr) == 0)
 		*cptr = stat;

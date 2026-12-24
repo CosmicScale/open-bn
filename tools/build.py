@@ -50,7 +50,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
-from fetch import DP, GCCLIB  # noqa: E402
+from fetch import DP, GCCLIB, LANG_JPN  # noqa: E402
 
 ORIG = 'orig/bn-jpn.elf'
 ORIG_SHA1 = '0bb9908a1d423edc77d116514003866898e5cf6b'
@@ -62,7 +62,7 @@ ELF = 'build/bn.elf'
 MODULES = 'config/modules'                              # config/modules/<name>/units.txt
 MODULES_OUT = 'build/modules'
 # the original modules with an assets.txt, with the sha1 tools/fetch.py checked
-MODULE_ORIG = {'ispconf': f'{DP}/ispconf.so'}
+MODULE_ORIG = {'ispconf': f'{DP}/ispconf.so', 'player': f'{LANG_JPN}/player.so'}
 PROGRAMS = 'config/programs'                            # config/programs/<name>/units.txt, libs.txt
 PROGRAMS_OUT = 'build/programs'
 SCRIPT_SRC = 'src/bnx'                                  # src/bnx/<path>.sma
@@ -325,7 +325,8 @@ def link(units):
 
 
 def link_module(name, units, obj):
-    """build/modules/<name>.so: the link line of `g++ -shared`, crt files around the units."""
+    """build/modules/<name>.so: the link line of `g++ -shared`, crt files around the units, with the
+    version script config/modules/<name>/<name>.ver when there is one."""
     d = f'{MODULES_OUT}/{name}'
     so, unstripped = f'{MODULES_OUT}/{name}.so', f'{d}/{name}.unstripped.so'
     objs = [f'{KIT}/usr/lib/crti.o', f'{GCCLIB}/crtbegin.o'] + [unit_dir(u[0], obj) + '/out.o' for u in units] \
@@ -333,7 +334,10 @@ def link_module(name, units, obj):
     for p in (unstripped, so):
         if os.path.exists(p):
             os.remove(p)
-    r = run(f'{LD} -m elf32lsmip -shared -soname {name}.so -o {unstripped} -Map {d}/{name}.map {" ".join(objs)}')
+    ver = f'{MODULES}/{name}/{name}.ver'
+    script = f'--version-script {ver} ' if os.path.exists(ver) else ''
+    r = run(f'{LD} -m elf32lsmip -shared -soname {name}.so {script}-o {unstripped} -Map {d}/{name}.map '
+            f'{" ".join(objs)}')
     if r.returncode:
         fail(f'link of {name}.so failed\n{r.stderr}')
     for l in r.stderr.splitlines():

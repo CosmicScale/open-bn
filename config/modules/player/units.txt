@@ -1,0 +1,197 @@
+# Compilation units of the module player.so (/opt0/bn/modules/player.so: the music natives, with the
+# library database, the CD ripper, the player, the NetMD transfer and the OpenMG core), in link order. Same
+# format as config/units.txt:
+#   <source> | <cflags> | <asflags>
+# The module's own code is in src/modules/player/; the libgcc members linked into it are shared by the
+# modules (src/modules/libgcc/, src/lib/, ref/gcc-2.95.2/), with the flags of gcc's libgcc build.
+src/modules/player/player.cpp | -Iref/small-fmt6 -DSN_TARGET_PS2 -fno-exceptions
+src/modules/player/PlayControl.cpp | -fno-exceptions
+src/modules/player/cdp_common.c | -fno-common
+src/modules/player/cdp_commandfunc.c | -fno-common
+src/modules/player/cdp_comsubfunc.c | -fno-common
+src/modules/player/cdp_playfunc.c | -fno-common
+src/modules/player/cdp_playthread.c | -fno-common
+src/modules/player/cdp_tocread.c | -fno-common
+src/modules/player/libcdp.c
+src/modules/player/player_queue.c | -fno-common
+src/modules/player/cdr_func.c | -fno-common
+src/modules/player/dsp_write.c | -fno-common
+src/modules/player/fft.c
+src/modules/player/hdp_commandfunc.c | -fno-common
+src/modules/player/hdp_common.c | -fno-common
+src/modules/player/hdp_playfunc.c
+src/modules/player/hdp_playthread.c | -fno-common
+src/modules/player/libhdp.c
+src/modules/player/omgFunc.c
+src/modules/player/libusbpd.c | -fno-common
+src/modules/player/MDGroup.c | -fno-common
+src/modules/player/musictext.cpp
+src/modules/player/tcore/tc_get_contents_info.c
+src/modules/player/tcore/tc_import.c
+src/modules/player/tcore/tc_import_mqt.c
+src/modules/player/tcore/tc_import_util.c
+src/modules/player/tcore/tc_init.c
+src/modules/player/tcore/tc_init_context.c
+src/modules/player/tcore/tc_init_drm_table_wrapper.c
+src/modules/player/tcore/tc_mqt_common.c
+src/modules/player/tcore/tc_netmd_get_info.c
+src/modules/player/tcore/tc_ocmloader.c
+src/modules/player/tcore/tc_pd.c
+src/modules/player/tcore/tc_play.c
+src/modules/player/tcore/tc_restore.c
+src/modules/player/tcore/tc_right_status.c
+src/modules/player/tcore/tc_setup.c
+src/modules/player/tcore/tc_setup_ekb.c
+src/modules/player/tcore/tc_setup_service_data.c
+src/modules/player/tcore/tc_system.c
+src/modules/player/tcore/track_context.c
+src/modules/player/tcore/vmc_ci.c
+src/modules/player/tcore/vmc_co.c
+src/modules/player/tcore/vmc_co_context.c
+src/modules/player/tcore/vmc_utils.c
+src/modules/player/write_log.c | -fno-common
+src/modules/player/tcore/falcon_ci.c
+src/modules/player/tcore/falcon_co.c
+src/modules/player/tcore/falcon_co_context.c
+src/modules/player/tcore/falcon_utils.c
+src/modules/player/tcore/mf_api.c
+src/modules/player/tcore/mf_mqt.c
+src/modules/player/tcore/mf_wrap.c
+src/modules/player/tcore/mswm_ci.c
+src/modules/player/tcore/mswm_co.c
+src/modules/player/tcore/mswm_co_context.c
+src/modules/player/tcore/netmd_ci.c
+src/modules/player/tcore/netmd_co.c
+src/modules/player/tcore/netmd_co_context.c
+src/modules/player/tcore/netmd_utils.c
+src/modules/player/tcore/pblist.c
+src/modules/player/tcore/pd_drm.c
+src/modules/player/tcore/pd_utils.c
+src/modules/player/tcore/rendering_service.c
+src/modules/player/tcore/ri_mqt_params.c
+src/modules/player/tcore/ri_right_params.c
+src/modules/player/tcore/ri_right_parser.c
+src/modules/player/tcore/ri_right_rule.c
+src/modules/player/tcore/ri_status_params.c
+src/modules/player/tcore/ri_utils.c
+src/modules/player/tcore/tc_crypto.c
+src/modules/player/tcore/tc_dataloader.c
+src/modules/player/tcore/tc_ekb_utils.c
+src/modules/player/tcore/tc_ekbman.c
+src/modules/player/tcore/tc_ekbman_utils.c
+src/modules/player/tcore/tc_error_map.c
+src/modules/player/tcore/tc_error_map_mqt.c
+src/modules/player/tcore/tc_icvman.c
+src/modules/player/tcore/tc_icvman_sub.c
+src/modules/player/tcore/tc_mgekb_file.c
+src/modules/player/tcore/tc_misc.c
+src/modules/player/tcore/tc_ms_device.c
+src/modules/player/tcore/tc_ms_directory.c
+src/modules/player/tcore/tc_ms_file.c
+src/modules/player/tcore/tc_ms_file_io.c
+src/modules/player/tcore/tc_msio_sub.c
+src/modules/player/tcore/urwrap.c | -O0
+src/modules/player/tcore/x509-mgr.c | -O0
+src/modules/player/tcore/colist_man.c
+src/modules/player/tcore/mgpdcmd.c
+src/modules/player/tcore/mgrms.c
+src/modules/player/tcore/mqt_utils.c
+src/modules/player/tcore/tc_drmicv.c
+src/modules/player/tcore/tc_mgekb_utils.c
+src/modules/player/tcore/ur.c | -O0
+src/modules/player/tcore/mgcrl.c
+src/modules/player/tsalwrap/drm.c
+src/modules/player/tsalwrap/drm_ripping.c
+src/modules/player/tsalwrap/drm_labelgate.c
+src/modules/player/tsalwrap/renderer.c
+src/modules/player/tsalwrap/ripper.c
+src/modules/player/tsalwrap/pdlcm.c
+src/modules/player/tsalwrap/drm_icv.c
+src/modules/player/tsalwrap/tsalwrap_common.c
+src/modules/player/tsalwrap/drm_dnk.c
+src/modules/player/tcore/qt/mqt_parse.c
+src/modules/player/tcore/qt/mqtinf_p.c
+src/modules/player/tcore/qt/mqtparse_api.c
+src/modules/player/tcore/qt/mqtext_prs/mqtext_p.c
+src/modules/player/tcore/qt/utils/atr3inf.c
+src/modules/player/tcore/qt/common/mqt_common.c
+src/modules/player/tcore/qt/common/mqt_sys.c
+src/modules/player/tcore/qt/mqtext_comp/mqtext_c.c
+src/modules/player/tcore/qt/mqtcomp_api.c
+src/modules/player/tcore/qt/utils/ekb.c
+src/modules/player/tcore/qt/mqt_compose.c
+src/modules/player/tcore/qt/mqtinf_c.c
+src/modules/player/sal/libspp3/spp_sup.c
+src/modules/player/sal/utils/ber.c
+src/modules/player/sal/sal/sal.c
+src/modules/player/sal/sal/kern_malloc.c
+ref/snacc-1.3bbn/c-lib/src/asn-len.c | -DUSE_EXP_BUF -Iref/snacc-1.3bbn -Iref/snacc-1.3bbn/c-lib/inc
+ref/snacc-1.3bbn/c-lib/src/asn-tag.c | -DUSE_EXP_BUF -Iref/snacc-1.3bbn -Iref/snacc-1.3bbn/c-lib/inc
+ref/snacc-1.3bbn/c-lib/src/asn-int.c | -DUSE_EXP_BUF -Iref/snacc-1.3bbn -Iref/snacc-1.3bbn/c-lib/inc
+ref/snacc-1.3bbn/c-lib/src/asn-bool.c | -DUSE_EXP_BUF -Iref/snacc-1.3bbn -Iref/snacc-1.3bbn/c-lib/inc
+ref/snacc-1.3bbn/c-lib/src/asn-bits.c | -DUSE_EXP_BUF -Iref/snacc-1.3bbn -Iref/snacc-1.3bbn/c-lib/inc
+ref/snacc-1.3bbn/c-lib/src/asn-octs.c | -DUSE_EXP_BUF -Iref/snacc-1.3bbn -Iref/snacc-1.3bbn/c-lib/inc
+ref/snacc-1.3bbn/c-lib/src/asn-oid.c | -DUSE_EXP_BUF -Iref/snacc-1.3bbn -Iref/snacc-1.3bbn/c-lib/inc
+ref/snacc-1.3bbn/c-lib/src/asn-null.c | -DUSE_EXP_BUF -Iref/snacc-1.3bbn -Iref/snacc-1.3bbn/c-lib/inc
+ref/snacc-1.3bbn/c-lib/src/asn-list.c | -DUSE_EXP_BUF -Iref/snacc-1.3bbn -Iref/snacc-1.3bbn/c-lib/inc
+ref/snacc-1.3bbn/c-lib/src/str-stk.c | -DUSE_EXP_BUF -Iref/snacc-1.3bbn -Iref/snacc-1.3bbn/c-lib/inc
+ref/snacc-1.3bbn/c-lib/src/nibble-alloc.c | -DUSE_EXP_BUF -Iref/snacc-1.3bbn -Iref/snacc-1.3bbn/c-lib/inc
+ref/snacc-1.3bbn/c-lib/src/print.c | -DUSE_EXP_BUF -Iref/snacc-1.3bbn -Iref/snacc-1.3bbn/c-lib/inc
+ref/snacc-1.3bbn/c-lib/src/asn-any.c | -DUSE_EXP_BUF -Iref/snacc-1.3bbn -Iref/snacc-1.3bbn/c-lib/inc
+ref/snacc-1.3bbn/c-lib/src/hash.c | -DUSE_EXP_BUF -Iref/snacc-1.3bbn -Iref/snacc-1.3bbn/c-lib/inc
+ref/snacc-1.3bbn/c-lib/src/exp-buf.c | -DUSE_EXP_BUF -Iref/snacc-1.3bbn -Iref/snacc-1.3bbn/c-lib/inc
+ref/d3des-5.09/d3des.c | -Iref/d3des-5.09
+src/modules/player/nwwm/nwwmee/nwwm.c
+src/modules/player/nwwm/nwwmee/AVC.c
+src/modules/player/nwwm/nwwmee/AVCtypes.c
+src/modules/player/nwwm/nwwmee/NetMDAPI.c
+src/modules/player/sonyusb.c
+src/modules/player/vmc/vmcee/vmcee.c
+src/modules/player/vmclinux.c
+src/modules/player/libdatabase.c | -Iref/sqlite-2.7.2/gen
+ref/sqlite-2.7.2/src/main.c | -Iref/sqlite-2.7.2/gen -Iref/sqlite-2.7.2/src -DHAVE_USLEEP=1 -DTHREADSAFE=1 -g | -g2
+ref/sqlite-2.7.2/src/os.c | -Iref/sqlite-2.7.2/gen -Iref/sqlite-2.7.2/src -DHAVE_USLEEP=1 -DTHREADSAFE=1 -g | -g2
+ref/sqlite-2.7.2/src/printf.c | -Iref/sqlite-2.7.2/gen -Iref/sqlite-2.7.2/src -DTHREADSAFE=1 -g | -g2
+ref/sqlite-2.7.2/src/random.c | -Iref/sqlite-2.7.2/gen -Iref/sqlite-2.7.2/src -DTHREADSAFE=1 -g | -g2
+ref/sqlite-2.7.2/src/table.c | -Iref/sqlite-2.7.2/gen -Iref/sqlite-2.7.2/src -DTHREADSAFE=1 -g | -g2
+ref/sqlite-2.7.2/src/tokenize.c | -Iref/sqlite-2.7.2/gen -Iref/sqlite-2.7.2/src -DTHREADSAFE=1 -g | -g2
+ref/sqlite-2.7.2/src/util.c | -Iref/sqlite-2.7.2/gen -Iref/sqlite-2.7.2/src -DTHREADSAFE=1 -g | -g2
+ref/sqlite-2.7.2/src/vdbe.c | -Iref/sqlite-2.7.2/gen -Iref/sqlite-2.7.2/src -DTHREADSAFE=1 -g | -g2
+ref/sqlite-2.7.2/src/btree.c | -Iref/sqlite-2.7.2/gen -Iref/sqlite-2.7.2/src -DTHREADSAFE=1 -g | -g2
+ref/sqlite-2.7.2/src/build.c | -Iref/sqlite-2.7.2/gen -Iref/sqlite-2.7.2/src -DTHREADSAFE=1 -g | -g2
+ref/sqlite-2.7.2/src/delete.c | -Iref/sqlite-2.7.2/gen -Iref/sqlite-2.7.2/src -DTHREADSAFE=1 -g | -g2
+ref/sqlite-2.7.2/src/expr.c | -Iref/sqlite-2.7.2/gen -Iref/sqlite-2.7.2/src -DTHREADSAFE=1 -g | -g2
+ref/sqlite-2.7.2/src/func.c | -Iref/sqlite-2.7.2/gen -Iref/sqlite-2.7.2/src -DTHREADSAFE=1 -g | -g2
+ref/sqlite-2.7.2/src/hash.c | -Iref/sqlite-2.7.2/gen -Iref/sqlite-2.7.2/src -DTHREADSAFE=1 -g | -g2
+ref/sqlite-2.7.2/src/insert.c | -Iref/sqlite-2.7.2/gen -Iref/sqlite-2.7.2/src -DTHREADSAFE=1 -g | -g2
+ref/sqlite-2.7.2/gen/opcodes.c | -Iref/sqlite-2.7.2/gen -Iref/sqlite-2.7.2/src -DTHREADSAFE=1 -g | -g2
+ref/sqlite-2.7.2/src/pager.c | -Iref/sqlite-2.7.2/gen -Iref/sqlite-2.7.2/src -DTHREADSAFE=1 -g | -g2
+ref/sqlite-2.7.2/gen/parse.c | -Iref/sqlite-2.7.2/gen -Iref/sqlite-2.7.2/src -DTHREADSAFE=1 -g | -g2
+ref/sqlite-2.7.2/src/select.c | -Iref/sqlite-2.7.2/gen -Iref/sqlite-2.7.2/src -DTHREADSAFE=1 -g | -g2
+ref/sqlite-2.7.2/src/update.c | -Iref/sqlite-2.7.2/gen -Iref/sqlite-2.7.2/src -DTHREADSAFE=1 -g | -g2
+ref/sqlite-2.7.2/src/where.c | -Iref/sqlite-2.7.2/gen -Iref/sqlite-2.7.2/src -DTHREADSAFE=1 -g | -g2
+ref/sqlite-2.7.2/src/trigger.c | -Iref/sqlite-2.7.2/gen -Iref/sqlite-2.7.2/src -DTHREADSAFE=1 -g | -g2
+src/modules/libgcc/fpbit_dpadd.c | -Iref/gcc-2.95.2 -g -G 0 -g1 -DIN_LIBGCC2 -D__GCC_FLOAT_NOT_NEEDED | -g -g1
+src/modules/libgcc/fpbit_dpcmp.c | -Iref/gcc-2.95.2 -g -G 0 -g1 -DIN_LIBGCC2 -D__GCC_FLOAT_NOT_NEEDED | -g -g1
+src/modules/libgcc/fpbit_dptofp.c | -Iref/gcc-2.95.2 -g -G 0 -g1 -DIN_LIBGCC2 -D__GCC_FLOAT_NOT_NEEDED | -g -g1
+src/lib/fpbit_dptoli.c | -Iref/gcc-2.95.2 -g -G 0 -g1 -DIN_LIBGCC2 -D__GCC_FLOAT_NOT_NEEDED | -g -g1
+src/modules/libgcc/fpbit_dpdiv.c | -Iref/gcc-2.95.2 -g -G 0 -g1 -DIN_LIBGCC2 -D__GCC_FLOAT_NOT_NEEDED | -g -g1
+src/modules/libgcc/fpbit_fpcmp_parts_d.c | -Iref/gcc-2.95.2 -g -G 0 -g1 -DIN_LIBGCC2 -D__GCC_FLOAT_NOT_NEEDED | -g -g1
+src/modules/libgcc/fpbit_make_fp.c | -Iref/gcc-2.95.2 -g -G 0 -g1 -DIN_LIBGCC2 -D__GCC_FLOAT_NOT_NEEDED | -g -g1
+src/modules/libgcc/fpbit_dpmul.c | -Iref/gcc-2.95.2 -g -G 0 -g1 -DIN_LIBGCC2 -D__GCC_FLOAT_NOT_NEEDED | -g -g1
+src/modules/libgcc/fpbit_pack_d.c | -Iref/gcc-2.95.2 -g -G 0 -g1 -DIN_LIBGCC2 -D__GCC_FLOAT_NOT_NEEDED | -g -g1
+src/modules/libgcc/fpbit_pack_f.c | -Iref/gcc-2.95.2 -g -G 0 -g1 -DIN_LIBGCC2 -D__GCC_FLOAT_NOT_NEEDED | -g -g1
+src/modules/libgcc/fpbit_fptodp.c | -Iref/gcc-2.95.2 -g -G 0 -g1 -DIN_LIBGCC2 -D__GCC_FLOAT_NOT_NEEDED | -g -g1
+src/lib/fpbit_litodp.c | -Iref/gcc-2.95.2 -g -G 0 -g1 -DIN_LIBGCC2 -D__GCC_FLOAT_NOT_NEEDED | -g -g1
+src/modules/libgcc/libgcc_udivdi3.c | -Iref/gcc-2.95.2 -g -G 0 -g1 -DIN_LIBGCC2 -D__GCC_FLOAT_NOT_NEEDED | -g -g1
+src/modules/libgcc/fpbit_unpack_d.c | -Iref/gcc-2.95.2 -g -G 0 -g1 -DIN_LIBGCC2 -D__GCC_FLOAT_NOT_NEEDED | -g -g1
+src/modules/libgcc/fpbit_unpack_f.c | -Iref/gcc-2.95.2 -g -G 0 -g1 -DIN_LIBGCC2 -D__GCC_FLOAT_NOT_NEEDED | -g -g1
+src/modules/libgcc/rt_opdel.cc | -G 0 -DIN_LIBGCC2 -D__GCC_FLOAT_NOT_NEEDED -g | -g2
+src/modules/libgcc/rt_opnew.cc | -G 0 -DIN_LIBGCC2 -D__GCC_FLOAT_NOT_NEEDED -g | -g2
+ref/gcc-2.95.2/cp/tinfo.cc | -G 0 -DIN_LIBGCC2 -D__GCC_FLOAT_NOT_NEEDED -g | -g2
+src/modules/libgcc/libgcc_eh.c | -Iref/gcc-2.95.2 -g -G 0 -g1 -DHAVE_GTHR_DEFAULT -DIN_LIBGCC2 -D__GCC_FLOAT_NOT_NEEDED -fexceptions | -g -g1
+src/modules/libgcc/fpbit_make_dp.c | -Iref/gcc-2.95.2 -g -G 0 -g1 -DIN_LIBGCC2 -D__GCC_FLOAT_NOT_NEEDED | -g -g1
+ref/gcc-2.95.2/cp/exception.cc | -Iref/gcc-2.95.2 -G 0 -DIN_LIBGCC2 -D__GCC_FLOAT_NOT_NEEDED -g -fexceptions | -g2
+ref/gcc-2.95.2/frame.c | -Iref/gcc-2.95.2 -g -G 0 -g1 -DHAVE_GTHR_DEFAULT -DIN_LIBGCC2 -D__GCC_FLOAT_NOT_NEEDED | -g -g1
+ref/gcc-2.95.2/cp/new.cc | -G 0 -DIN_LIBGCC2 -D__GCC_FLOAT_NOT_NEEDED -g | -g2
+ref/gcc-2.95.2/cp/tinfo2.cc | -G 0 -DIN_LIBGCC2 -D__GCC_FLOAT_NOT_NEEDED -g | -g2

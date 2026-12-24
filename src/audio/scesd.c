@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <asm/ps2/sound.h>
 #include "audio/scesd.h"
 #include <stdarg.h>
 
@@ -15,6 +16,14 @@ typedef struct {
 	/* 0x00 */ int fd;
 	/* 0x04 */ int active;
 } SdRemoteState;
+
+/* The requests of the sound driver for the IOP module, which the kit's <asm/ps2/sound.h> does not define. */
+#define SDR_IOC_ALLOC_IOP_HEAP 0xC00C5604 /* an SdTransArg: the size in, the IOP address out */
+#define SDR_IOC_FREE_IOP_HEAP 0x20005605  /* the IOP address as the argument */
+#define SDR_IOC_TRANS_TO_IOP 0x800C5607   /* an SdTransArg */
+#define SDR_IOC_INIT 0x20005608           /* COMMAND_INIT */
+#define SDR_IOC_REMOTE 0xC0005609         /* an SdRemotePkt */
+#define SDR_IOC_END 0x2000560A            /* COMMAND_END */
 
 /* Fallback name "???(%x)" built by sceSdRemoteName. */
 static char g_sdUnknownBuf[32];
@@ -46,7 +55,7 @@ static int SdRemoteHelperInit(void)
 			printf("libsdr: COMMAND_INIT\n");
 	} while (0);
 
-	ret = ioctl(sd->fd, 0x20005608, 0);
+	ret = ioctl(sd->fd, SDR_IOC_INIT, 0);
 	if (ret < 0) {
 		do {
 			if (sce_sdr_debug)
@@ -90,7 +99,7 @@ int sceSdRemoteEnd(void)
 			printf("libsdr: COMMAND_END\n");
 	} while (0);
 
-	if (ioctl(sd->fd, 0x2000560a, 0) < 0) {
+	if (ioctl(sd->fd, SDR_IOC_END, 0) < 0) {
 		do {
 			if (sce_sdr_debug)
 				printf("libsdr: COMMAND_END failed\n");
@@ -109,7 +118,7 @@ int sceSdRemoteEnd(void)
 }
 
 /* Variadic dispatcher of libsdr: builds a 128-word packet for the IOP
-   module, sends it with one ioctl(0xC0005609) and returns the first word
+   module, sends it with one SDR_IOC_REMOTE and returns the first word
    (the result). Command 0x1010 copies its reply back to the caller. */
 
 typedef struct {
@@ -176,7 +185,7 @@ int sceSdRemote(int type, ...)
 			    pkt.args[2], pkt.args[3]);
 	} while (0);
 
-	if (ioctl(sd->fd, 0xC0005609, &pkt) < 0) {
+	if (ioctl(sd->fd, SDR_IOC_REMOTE, &pkt) < 0) {
 		do {
 			if (sce_sdr_debug)
 				printf("ERROR\n");
@@ -214,7 +223,7 @@ int sceSdTransToIOP(void *buf, unsigned int iopaddr, int size)
 	arg.size = size;
 	arg.buf = buf;
 
-	return ioctl(sd->fd, 0x800c5607, &arg);
+	return ioctl(sd->fd, SDR_IOC_TRANS_TO_IOP, &arg);
 }
 
 /* Same as sceSdTransToIOP, but to SPU2 memory and without tracing. */
@@ -228,7 +237,7 @@ int sceSdTransToSPU2(void *buf, unsigned int spuaddr, int size)
 	arg.size = size;
 	arg.buf = buf;
 
-	return ioctl(sd->fd, 0x800c5601, &arg);
+	return ioctl(sd->fd, PS2SDCTL_VOICE_PUT, &arg);
 }
 
 int sceSdAllocIopHeap(int size)
@@ -243,7 +252,7 @@ int sceSdAllocIopHeap(int size)
 			printf("libsdr: AllocIopHeap(%d bytes)...", size);
 	} while (0);
 
-	if (ioctl(sd->fd, 0xc00c5604, &arg) < 0) {
+	if (ioctl(sd->fd, SDR_IOC_ALLOC_IOP_HEAP, &arg) < 0) {
 		do {
 			if (sce_sdr_debug)
 				printf("failed\n");
@@ -264,7 +273,7 @@ int sceSdFreeIopHeap(int addr)
 {
 	SdRemoteState *sd = &g_sdRemote;
 
-	return ioctl(sd->fd, 0x20005605, (void *)addr);
+	return ioctl(sd->fd, SDR_IOC_FREE_IOP_HEAP, (void *)addr);
 }
 
 char *sceSdRemoteName(int id)

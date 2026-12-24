@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
+#include "lib/ps2dev_ext.h"
 #include "bncdsearch.h"
 
 static int s_cdDebug = 0;
@@ -31,7 +32,7 @@ static char s_ptBuf[2048];
 
 static char s_cdName[16];  /* unused, but part of the layout */
 
-/* Argument of the sector-read ioctl of /dev/ps2cdvd. */
+/* Argument of PS2CDVDIO_READ. */
 struct BnCdReadReq {
 	/* 0x00 */ int lba;
 	/* 0x04 */ int nsec;
@@ -337,7 +338,7 @@ static int bn_read_impl(int lba, int nsec, void *dst)
 	s_cdReq.lba = lba;
 	s_cdReq.nsec = nsec;
 	s_cdReq.buf = s_cdBuf;
-	r = ioctl(fd, 0x800c5603, &s_cdReq);
+	r = ioctl(fd, PS2CDVDIO_READ, &s_cdReq);
 	close(fd);
 	if (r < 0)
 		return 0;

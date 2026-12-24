@@ -11,7 +11,7 @@
 #include <sys/soundcard.h>
 #include <asm/ps2/sound.h>
 
-#define PS2SDCTL_SET_OUTPUT _IO('V',11)
+#define PS2SDCTL_CHANGE_THPRI _IO('V',11)
 
 #define AUDIO_CHANNELS 2
 #define AUDIO_VOLUME 128 /* the volume playback starts at */
@@ -72,7 +72,7 @@ int audioDecInit(AudioDec *a, unsigned char *data, int size, unsigned char *mono
 		return -1;
 	}
 	ioctl(a->fd, SNDCTL_DSP_GETBLKSIZE, &a->block);
-	if (ioctl(a->fd, PS2SDCTL_SET_OUTPUT, 1) < 0)
+	if (ioctl(a->fd, PS2SDCTL_CHANGE_THPRI, 1) < 0)
 		return -1;
 	a->type = type;
 	a->data = data;
@@ -90,7 +90,7 @@ int audioDecTerm(AudioDec *a)
 {
 	setVolume(a, 0);
 	setPcmVolume(a, 0);
-	ioctl(a->fd, PS2SDCTL_SET_OUTPUT, 0);
+	ioctl(a->fd, PS2SDCTL_CHANGE_THPRI, 0);
 	if (!g_movieSpec.useExternalDsp && a->fd >= 0) {
 		close(a->fd);
 		a->fd = -1;

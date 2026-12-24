@@ -1,7 +1,6 @@
 /*
- * The natives of the player library (/opt0/bn/modules/player.so, installed by the language pack): one variadic native
- * that takes a command number and its arguments. The arguments go by address, so a command can write its results into
- * them.
+ * The natives of the player library (/opt0/bn/modules/player.so): one variadic native that takes a command number and
+ * its arguments. The arguments go by address, so a command can write its results into them.
  */
 
 /* The units of the player. */
@@ -55,8 +54,8 @@ const PLAYER_SET_PLAY_MODE = 112;    /* mode */
 const PLAYER_SET_FAVORITE = 113;     /* favorite: the favorite album to play, counted from 1 */
 const PLAYER_SET_DIN_THRU = 115;     /* on: passes the digital input of the CD through */
 const PLAYER_CD_READ_TOC = 116;      /* x: reads the TOC of the CD again, for PLAYER_CD_GET_TOC */
-const PLAYER_GET_AREA_STATE = 117;   /* &state: not 0 while the hard disk has no recording area */
-const PLAYER_MAKE_AREA = 118;        /* creates the recording area, for PLAYER_GET_AREA_STATE */
+const PLAYER_GET_AREA_STATE = 117;   /* &state: not 0 while the hard disk has no folder for the tracks */
+const PLAYER_MAKE_AREA = 118;        /* makes the folder of the tracks, for PLAYER_GET_AREA_STATE */
 const PLAYER_GET_PREFS = 120;        /* &quality, &repeat, &shuffle */
 const PLAYER_SET_PREFS = 121;        /* quality, repeat, shuffle: sets and saves them */
 const PLAYER_RESET = 122;            /* once, at the start of the player */
@@ -73,7 +72,7 @@ const PLAYER_GET_UNIT_STATE = 134;   /* unit, &state: PLAYER_STATE_* */
 
 /* Results of PLAYER_RIP_START. */
 const RIP_START_NO_SPACE = 1;
-const RIP_START_NO_AREA = 2; /* the recording area could not be made */
+const RIP_START_NO_AREA = 2; /* there is no folder for the tracks */
 
 /* The numbers of tracks below 0 of PLAYER_PD_GET_INFO, besides -1 (no device). */
 const PD_NO_MEDIA = -4;   /* the device has no media in it */

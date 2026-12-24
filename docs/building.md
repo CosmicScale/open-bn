@@ -15,7 +15,7 @@ T=<target>` builds only `bn`, one module, one program or the scripts (`script`);
    body of a C initializer that a source includes (`#include "../assets/chloe/stage1.inc"`): sound
    banks, VU1 microcode, the encrypted Chloe stages, the ATOK tables, DNAS keys and tables, CFD keys.
    The SHA1 of the executable is checked. A module with a `config/modules/<name>/assets.txt`
-   (`ispconf`) has its own assets, cut from the original module, which `tools/fetch.py` downloads, into
+   (`ispconf`, `player`) has its own assets, cut from the original module, which `tools/fetch.py` downloads, into
    `assets/modules/<name>/`.
 2. **Units.** Every unit of `config/units.txt` is compiled with Sony gcc 2.95.2 at `-O2` plus the
    flags of its row, and assembled with gas 2.9EE into `build/obj/<unit>/out.o`. A unit is rebuilt
@@ -49,6 +49,8 @@ as and the ld in use are the patched ones.
 A module is built like `bn` from `config/modules/<name>/units.txt`: its objects go
 into `build/modules/<name>/obj/`, and ld links them with `-shared -soname <name>.so` between the kit's
 `crti.o`/`crtbegin.o` and `crtend.o`/`crtn.o`, as `g++ -shared` does, into `build/modules/<name>.so`.
+`player.so` has libraries that `bn` has too (sqlite, for one): a version script,
+`config/modules/player/player.ver`, exports only `Init`, `Exit` and `FuncTable`, so that each keeps its own.
 No library is linked: the undefined symbols of a module (functions of `bn` such as `amx_GetAddr`, and
 of libc, libpthread and libstdc++) are resolved by `bn` and the libraries it has already loaded.
 `bn` opens a module with `RTLD_NOW`, so a symbol nobody defines would make it fail to load: after the

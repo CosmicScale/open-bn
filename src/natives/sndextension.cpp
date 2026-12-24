@@ -14,6 +14,7 @@
 #include <sys/ioctl.h>
 #include <linux/soundcard.h>
 #include <pthread.h>
+#include <asm/ps2/sound.h>
 #include <string>
 #include "xml/xml_filedescriptor.h"
 #include "thread/thposixthread.h"
@@ -106,8 +107,8 @@ static int SndSeLoadDone(thJob *th, AMX *amx);
 /*
  * OSS setup of the DSP, used by both bnDspInit and bnDspExit: mutes the three
  * mixer channels, writes 8 blocks of silence, resets the device, sets
- * format/channels/rate, the trigger and the fragments (8 x 4 KB), then sets
- * the mixers back to 0x8080. Ioctl codes are from <sys/soundcard.h>. Stops at
+ * format/channels/rate, the interrupt mode of the PS2 sound driver and the
+ * fragments (8 x 4 KB), then sets the mixers back to 0x8080. Stops at
  * the first failing ioctl; the last one is not checked.
  */
 static void dspSetupPre()
@@ -116,7 +117,7 @@ static void dspSetupPre()
 	int bits;
 	int channels;
 	int rate;
-	int trigger;
+	int intmode;
 	int frag;
 	int i;
 	/* Silence written to the DSP before reconfiguring it. */
@@ -145,8 +146,8 @@ static void dspSetupPre()
 		goto out;
 	if (ioctl(g_dspFd, SNDCTL_DSP_SPEED, &rate) < 0)
 		goto out;
-	trigger = 1;
-	if (ioctl(g_dspFd, 0x80045602, &trigger) < 0)
+	intmode = PS2SD_INTMODE_512;
+	if (ioctl(g_dspFd, PS2SDCTL_SET_INTMODE, &intmode) < 0)
 		goto out;
 	frag = 0x0008000c;
 	if (ioctl(g_dspFd, SNDCTL_DSP_SETFRAGMENT, &frag) < 0)

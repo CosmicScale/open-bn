@@ -17,6 +17,17 @@ How to read this file:
 
 The libraries are listed in alphabetical order of their directory.
 
+## d3des-5.09 — Richard Outerbridge's D3DES (player.so)
+
+- **Upstream**: D3DES V5.09 (public domain), `d3des.tar.gz` from
+  `ftp.funet.fi/pub/crypt/cryptography/symmetric/des/` (sha256
+  `c73ff45ea71945f98400b6c7a07980928919f31ed54b71b8b0f7cfa38e6016e2`): `d3des.c`, `d3des.h`, `readme`.
+- **Build**: one unit, `d3des.c`, at the base `-O2` with `-Iref/d3des-5.09`.
+- **Deviations**: the OpenMG core keeps the key schedule in the caller: `deskey(key, keyout)` and
+  `des(inblock, outblock, keys, mode)` take it as an argument (for `DE1` `des` reverses it into a local),
+  `usekey` is static and `cpkey` is gone, so `D2_DES` and `D3_DES`, the double and triple-length
+  functions, cannot be enabled; `KnL`, `KnR`, `Kn3` and `Df_Key` stay, unused.
+
 ## gcc-2.95.2 — pieces of libgcc
 
 - **Upstream**: gcc 2.95.2, `docker/sonygcc/gcc-2.95.2.tar.gz` (the tarball the toolchain is built
@@ -26,9 +37,8 @@ The libraries are listed in alphabetical order of their directory.
   `L_df_to_usi`, `L_si_to_df`), with `-Iref/gcc-2.95.2`. The libgcc members linked into the
   modules (`docs/building.md`) are units of the module: `frame.c`, `cp/exception.cc`,
   `cp/tinfo.cc`, `cp/tinfo2.cc` and `cp/new.cc` directly, `L_eh` and `L_pure` of `libgcc2.c`,
-  `L_op_delete` of `cp/new2.cc` and `L_op_new` of `cp/new1.cc` through `src/modules/libgcc/`, with the
-  flags of the libgcc build (`config/modules/top/units.txt`, `config/modules/moviedata/units.txt`,
-  `config/modules/download/units.txt`).
+  `L_op_delete` of `cp/new2.cc`, `L_op_new` of `cp/new1.cc` and the double arithmetic of `fp-bit.c` through
+  `src/modules/libgcc/`, with the flags of the libgcc build (`config/modules/<name>/units.txt`).
 - **Same as upstream**: `libgcc2.c`, `longlong.h`, `fp-bit.c` (from `gcc/config/fp-bit.c`). They are
   the vanilla files: the Sony patch of `libgcc2.c` (applied in the toolchain build) only touches
   the `L_bb` section, which is not compiled here. For the modules: `frame.c`, `frame.h`, `eh-common.h`,
@@ -176,6 +186,16 @@ The libraries are listed in alphabetical order of their directory.
     `amx_StrUnpack` and the natives `numargs` .. `clamp` in the upstream order, without `funcidx`
     and the property natives; the packed test is `> UCHAR_MAX` instead of `UNPACKEDMAX`.
   - `amxcons.cpp`: the module `smallext_cons`, only `getstring` and `printf`, both `return 0`.
+
+## snacc-1.3bbn — the C runtime of the snacc ASN.1 compiler (player.so)
+
+- **Upstream**: snacc 1.3, Debian's `snacc_1.3bbn.orig.tar.gz` (snapshot.debian.org, sha256
+  `351f268989a87ab4037eeb42e4312c96ad4590f1200e8831543880cfea40de69`): `c-lib/src/*.c`, `c-lib/inc/*.h`,
+  `snacc.h`, `policy.h`, `snaccconfig.h`.
+- **Build**: the `ebuf` variant: the units of `config/modules/player/units.txt`
+  at the base `-O2` with `-DUSE_EXP_BUF -Iref/snacc-1.3bbn -Iref/snacc-1.3bbn/c-lib/inc`.
+- **Deviations**: `asn-any.c` and `asn-any.h` use the two-argument `PrintFcn` of the interface before 1.3,
+  as `player.so` does.
 
 ## sqlite-2.7.2
 
