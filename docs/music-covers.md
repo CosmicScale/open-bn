@@ -16,7 +16,7 @@ Use a test collection and leave the original audio and metadata in place.
 
 - Browse an empty Collection, then one, two, three and more than seven albums.
   At each end, check both directions, the counter and the selected title.
-  A single album should stay selected. Longer lists should wrap in one step.
+  A single album should stay selected. Navigation should stop at each end.
 - Try a valid cover, no cover and an invalid PNG on adjacent albums.
   Check that a previous cover never replaces a missing one.
 - Open a track with long credits. Check normal-width text, the ellipsis and
