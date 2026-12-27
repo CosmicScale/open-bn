@@ -279,6 +279,20 @@ int thPosixThread::getThreadIdleListPolicy(int a)
 	return thread_idle_queue_policy[a];
 }
 
+/* The threads on idle queues 0 to n - 1; 1 when the queues are busy. */
+int thPosixThread::queuedThreads(int n)
+{
+	int count = 0;
+	int i;
+
+	if (pthread_mutex_trylock(&thread_idle_list_mutex) == 16)
+		return 1;
+	for (i = 0; i < n; i++)
+		count += thread_idle_queue[i].size();
+	pthread_mutex_unlock(&thread_idle_list_mutex);
+	return count;
+}
+
 /* checkThreadStart() takes the thread-list and idle-list mutexes without
    blocking (16 = EBUSY) and returns 1 holding both; checkThreadFinish()
    releases them. */

@@ -185,6 +185,8 @@ int BBpfsUnMounter(string path)
 
 	string dev = "hdd0:" + path;
 	found = 0;
+	if (BBpfsBeforeUnmount != 0)
+		BBpfsBeforeUnmount();
 	pthread_mutex_lock(&bb_pfs_mnt_mutex);
 	pthread_mutex_lock(&bb_tbl_mutex);
 	for (i = 0; i < 4; i++) {
@@ -300,9 +302,13 @@ int BBpfsAllUnMounter()
 	return 0;
 }
 
+void (*BBpfsBeforeUnmount)(void);
+
 /* Adds a mount point to bb_pfs_notmount. */
 int BBpfsDisableMounter(string smbPath)
 {
+	if (BBpfsBeforeUnmount != 0)
+		BBpfsBeforeUnmount();
 	pthread_mutex_lock(&bb_pfs_mnt_mutex);
 	pthread_mutex_lock(&bb_pfs_notmount_mutex);
 	bb_pfs_notmount.push_back(smbPath);

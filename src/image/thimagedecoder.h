@@ -67,7 +67,7 @@ public:
 	int getPageNum();
 	void *getPageImageBuffer(unsigned int index);
 	int getProgress();
-	int InstanceCount();
+	static int InstanceCount();
 
 	void setRequestSize(int width, int height);
 	void setRequestImageMode(ImageMode mode);

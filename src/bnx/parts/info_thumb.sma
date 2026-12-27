@@ -1,7 +1,8 @@
 /*
  * /opt0/bn/script/parts/info_thumb.bnx: Small 2.1.0, sc -d0 -t0 -\ -C+ -P+ -;+ -iinclude
  * The picture of an information menu: the image of the url sent with "DCDE", or the texture sent with TEX, fitted
- * in a 78-pixel square; "FNSH" fades it out and destroys it.
+ * in a 78-pixel square; when the image fails, the image of the url sent before with "DFLT", if any. "FNSH" fades it
+ * out and destroys it.
  */
 
 #include <core>
@@ -31,6 +32,7 @@ new Float:g_screen_height;
 new Float:g_screen_depth;
 public img_org_w; /* the size of the decoded image, -1 when it failed */
 public img_org_h; /* with img_org_w */
+new g_fallback[128]; /* the url of "DFLT", cleared once it is used */
 
 /* Same as get_screen_size of text.inc. */
 get_screen_size(&Float:screen_w, &Float:screen_h)
@@ -60,6 +62,22 @@ set_thumb(tex, Float:aspect)
     }
 }
 
+/* Starts decoding url and returns the new state. */
+start_thumb(url[])
+{
+    if (has_extension(url, "tm2"))
+    {
+        start_image_decode2(url);
+        return THUMB_DECODING_TM2;
+    }
+    if (strlen(url) > 0)
+    {
+        imgDecStart(url, floatround(256.0, 0), floatround(256.0, 0), 0, 100, 0);
+        return THUMB_DECODING;
+    }
+    return THUMB_NONE;
+}
+
 public info_thumb()
 {
     new obj = Self();
@@ -76,22 +94,13 @@ public info_thumb()
         new url[128];
         while (RecvMessageStr(msg, url, 128))
         {
-            if (msg == TAG("DCDE"))
+            if (msg == TAG("DFLT"))
             {
-                if (has_extension(url, "tm2"))
-                {
-                    start_image_decode2(url);
-                    state = THUMB_DECODING_TM2;
-                }
-                else if (strlen(url) > 0)
-                {
-                    imgDecStart(url, floatround(256.0, 0), floatround(256.0, 0), 0, 100, 0);
-                    state = THUMB_DECODING;
-                }
-                else
-                {
-                    state = THUMB_NONE;
-                }
+                g_fallback = url;
+            }
+            else if (msg == TAG("DCDE"))
+            {
+                state = start_thumb(url);
             }
         }
         new tex;
@@ -125,6 +134,11 @@ public info_thumb()
                 set_thumb(imgTexID(), img_aspect);
                 state = THUMB_IDLE;
                 AnimColor(obj, 1.0, 1.0, 1.0, 1.0, 400.0, 0.0, ANIM_FUNC_LINEAR);
+            }
+            else if (status == -1 && strlen(g_fallback) > 0)
+            {
+                state = start_thumb(g_fallback);
+                g_fallback[0] = 0;
             }
             else if (status == -1)
             {

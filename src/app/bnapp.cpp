@@ -21,20 +21,36 @@
 #include "thread/commandinfo.h"
 #include "thread/thposixthread.h"
 #include "app/bnapp.h"
+#include "image/coverarchive.h"
+#include "image/coverconvert.h"
 
-/* Name table (1024 entries): type 1 = 'P'/'C' entry, 2 = data. */
+/* Entries of the listing of hdd0: kept, partitions of every kind: the games, the system partitions and the
+   sub-partitions, which the listing gives one by one with the name of their main. Only the entries listed are
+   touched: the pages past them cost no memory. */
+#define MAX_PARTS 4096
+
+/* A partition of the listing: what the import reads of its scepfsDread record (APA ids have at most 32
+   characters). */
+struct PartEntry {
+	unsigned int attr;
+	unsigned int size;
+	unsigned char ctime[8];
+	char name[33];
+};
+
+/* Name table (one entry per partition of the listing): type 1 = 'P'/'C' entry, 2 = data. */
 struct NameRec {
 	/* 0x00 */ short type;
 	/* 0x02 */ char name[34];
 	/* 0x24 */ short id;
 };
 
-/* Application table (1024 entries). */
+/* Application table (at most MAX_PARTS entries). */
 struct DirentDesc {
 	/* 0x00 */ int tag;  /* always 0x8407 */
 	/* 0x04 */ unsigned half;
 	/* 0x08 */ int index;
-	/* 0x0C */ iox_dirent_t *src;
+	/* 0x0C */ PartEntry *src;
 };
 
 struct InfoKey {
@@ -43,11 +59,11 @@ struct InfoKey {
 };
 
 static int g_instCount;
-static struct NameRec g_nameTab[1024];
+static struct NameRec g_nameTab[MAX_PARTS];
 static pthread_mutex_t g_appTabLock;  /* unused, but part of the layout */
-static struct DirentDesc g_appSlots[1024];
+static struct DirentDesc g_appSlots[MAX_PARTS];
 /* Directory cache filled by scepfsDread; attr bit 0 = installed application. */
-static iox_dirent_t g_direntBuf[1024];
+static PartEntry g_direntBuf[MAX_PARTS];
 static int g_direntCount;
 static int g_appSlotCount;
 static char g_infoBuf[0x10000];
@@ -62,7 +78,7 @@ static pthread_t g_scanThread;
 static char g_bootId[256];
 
 static struct DirentDesc *g_appSlotBase = g_appSlots;
-static int g_appSlotMax = 1024;
+static int g_appSlotMax = MAX_PARTS;
 /* Nonzero stops the scan; set from another thread. */
 static volatile int g_direntStop = 0;
 
@@ -150,6 +166,8 @@ int bnDeleteApplication(char *path)
 	sprintf(g_appPathBuf, "hdd0:%s", path + 5);
 	int ret = scepfsRemove(g_appPathBuf);
 	BBpfsClearDisableMounter();
+	if (ret >= 0)
+		CoverArchiveRemove(s.c_str());
 	restoreUid();
 	return ret;
 }
@@ -170,6 +188,7 @@ int bnUninstallApplication(char *path)
 	unsigned int n = s.find_first_not_of('/', 0);
 	if (n != 0 && n != (unsigned int)-1)
 		s.erase(0, n);
+	string part = s;
 
 	for (i = 0; i < g_appSlotCount; i++) {
 		if (strcmp(s.c_str(), g_appSlots[i].src->name) == 0) {
@@ -206,6 +225,8 @@ int bnUninstallApplication(char *path)
 				break;
 		}
 	}
+	if (ret >= 0)
+		CoverArchiveRemove(part.c_str());
 	restoreUid();
 	return ret;
 }
@@ -520,26 +541,33 @@ static int readInfoSys(const char *dir, int type)
 
 /* The dirent cache and the number of valid records in it. */
 
-/* Fills the dirent cache with the entries of "hdd0:" (at most 1024); returns
- * their number, -1 if hdd0: cannot be listed. */
+/* Fills the dirent cache with the entries of "hdd0:" (at most MAX_PARTS);
+ * returns their number, -1 if hdd0: cannot be listed. */
 int bnReadDirent(void)
 {
+	iox_dirent_t ent;
+	PartEntry *e;
 	int fd;
 	int r;
 
 	g_direntCount = 0;
-	memset(g_direntBuf, 0, sizeof(g_direntBuf));
 
 	fd = scepfsDopen("hdd0:");
 	if (fd < 0)
 		return -1;
 
 	r = 0;
-	while (g_direntCount < 1024 && g_direntStop == 0) {
-		r = scepfsDread(fd, &g_direntBuf[g_direntCount]);
+	while (g_direntCount < MAX_PARTS && g_direntStop == 0) {
+		memset(&ent, 0, sizeof(ent));
+		r = scepfsDread(fd, &ent);
 		if (r <= 0)
 			break;
-		g_direntCount++;
+		e = &g_direntBuf[g_direntCount++];
+		e->attr = ent.stat.attr;
+		e->size = ent.stat.size;
+		memcpy(e->ctime, ent.stat.ctime, 8);
+		strncpy(e->name, ent.name, sizeof(e->name) - 1);
+		e->name[sizeof(e->name) - 1] = 0;
 	}
 
 	scepfsDclose(fd);
@@ -548,9 +576,9 @@ int bnReadDirent(void)
 
 /* Fills an application descriptor from a cache record; the size is
  * counted in halves. */
-static void makeDirentDesc(iox_dirent_t *rec, struct DirentDesc *out, short index)
+static void makeDirentDesc(PartEntry *rec, struct DirentDesc *out, short index)
 {
-	out->half = rec->stat.size >> 1;
+	out->half = rec->size >> 1;
 	out->tag = 0x8407;
 	out->index = index;
 	out->src = rec;
@@ -602,7 +630,7 @@ static int direntFieldsDiffer(const char *a, const char *b)
  *  1. uninstalled "XP..." entries (capital letter + 'P') each start a new
  *     application, ids from 2;
  *  2. uninstalled "XC..." entries join the application with the same fields
- *     1 and 2 of the name, or start a new one with id + 1026;
+ *     1 and 2 of the name, or start a new one with id + MAX_PARTS + 2;
  *  3. installed entries join, by name, the application of their type 1 entry.
  * Each join adds half of the entry size to the descriptor. Stops as soon as
  * g_direntStop is set. */
@@ -613,7 +641,7 @@ static void buildAppTables(void)
 	static int g_linkCount;
 	static int g_dataCount;
 	static short g_nextId;
-	iox_dirent_t *rec;
+	PartEntry *rec;
 	struct DirentDesc *slot;
 	int i;
 	int j;
@@ -621,8 +649,8 @@ static void buildAppTables(void)
 
 	g_scanCount = g_direntCount;
 	g_instCount = g_direntCount;
-	memset(g_nameTab, 0, sizeof(g_nameTab));
-	memset(g_appSlots, 0, sizeof(g_appSlots));
+	memset(g_nameTab, 0, g_direntCount * sizeof(g_nameTab[0]));
+	memset(g_appSlots, 0, g_direntCount * sizeof(g_appSlots[0]));
 
 	slot = g_appSlotBase;
 	g_nextId = 2;
@@ -630,7 +658,7 @@ static void buildAppTables(void)
 	for (i = 0, rec = g_direntBuf; i < g_scanCount; i++, rec++) {
 		if (g_direntStop)
 			return;
-		if (rec->name[0] != '_' && !(rec->stat.attr & 1) && (rec->name[0] >= 'A' && rec->name[0] <= 'Z')
+		if (rec->name[0] != '_' && !(rec->attr & 1) && (rec->name[0] >= 'A' && rec->name[0] <= 'Z')
 		    && rec->name[1] == 'P') {
 			makeDirentDesc(rec, slot, g_nextId);
 			setNameRec(i, g_nextId, 1, rec->name);
@@ -646,22 +674,22 @@ static void buildAppTables(void)
 	for (i = 0, rec = g_direntBuf; i < g_scanCount; i++, rec++) {
 		if (g_direntStop)
 			return;
-		if (rec->name[0] != '_' && !(rec->stat.attr & 1)) {
+		if (rec->name[0] != '_' && !(rec->attr & 1)) {
 			if (g_appCount >= g_appSlotMax)
 				break;
 			if ((rec->name[0] >= 'A' && rec->name[0] <= 'Z') && rec->name[1] == 'C') {
 				slot = g_appSlotBase;
 				for (j = 0; j < g_appCount; slot++, j++) {
 					if (direntFieldsDiffer(slot->src->name, rec->name) == 0) {
-						slot->half += rec->stat.size >> 1;
+						slot->half += rec->size >> 1;
 						g_linkCount++;
 						setNameRec(i, slot->index, 1, rec->name);
 						break;
 					}
 				}
 				if (j == g_appCount) {
-					makeDirentDesc(rec, &g_appSlotBase[j], g_nextId + 1026);
-					setNameRec(i, g_nextId + 1026, 1, rec->name);
+					makeDirentDesc(rec, &g_appSlotBase[j], g_nextId + MAX_PARTS + 2);
+					setNameRec(i, g_nextId + MAX_PARTS + 2, 1, rec->name);
 					g_nextId++;
 					g_appCount++;
 				}
@@ -673,7 +701,7 @@ static void buildAppTables(void)
 	for (i = 0, rec = g_direntBuf; i < g_scanCount; i++, rec++) {
 		if (g_direntStop)
 			return;
-		if (rec->name[0] != '_' && (rec->stat.attr & 1)) {
+		if (rec->name[0] != '_' && (rec->attr & 1)) {
 			for (j = 0; j < g_instCount; j++)
 				if (g_nameTab[j].type == 1 && strcmp(g_nameTab[j].name, rec->name) == 0) {
 					id = g_nameTab[j].id;
@@ -684,7 +712,7 @@ static void buildAppTables(void)
 			slot = g_appSlotBase;
 			for (j = 0; j < g_appCount; slot++, j++) {
 				if (slot->index == id) {
-					slot->half += rec->stat.size >> 1;
+					slot->half += rec->size >> 1;
 					g_dataCount++;
 					setNameRec(i, id, 2, rec->name);
 					break;
@@ -843,7 +871,7 @@ static void sqlInt(string &sql, const char *value, int def)
 /* The creation time of application i as yyyymmddhhmmss. */
 static void appCtime(int i, char *buf)
 {
-	unsigned char *t = g_appSlots[i].src->stat.ctime;
+	unsigned char *t = g_appSlots[i].src->ctime;
 
 	sprintf(buf, "%04d%02d%02d%02d%02d%02d", t[7] << 8 | t[6], t[5], t[4], t[3], t[2], t[1]);
 }
@@ -984,9 +1012,9 @@ static int ownsRow(map<int, string> &games, ScanRow &row)
    2. those applications are read from the disk;
    3. in one transaction, opened only if something changed: their rows are
       replaced; after a complete listing, the rows of the applications no
-      longer on the disk are deleted; after a complete scan, the rows that no
-      scan row points to (an installer page inserts one for what it installs)
-      are deleted too.
+      longer on the disk are deleted, and once that is committed their cover
+      files too; after a complete scan, the rows that no scan row points to
+      (an installer page inserts one for what it installs) are deleted too.
    A stop request ends step 2 early: what was read is written. */
 static void updateGameTable(int listingComplete)
 {
@@ -995,6 +1023,7 @@ static void updateGameTable(int listingComplete)
 	map<int, string> games;
 	vector<GameChange> changes;
 	vector<string> orphans;
+	vector<string> gone;
 	sqlite *db;
 	int scanComplete;
 	int inTr = 0;
@@ -1095,6 +1124,8 @@ static void updateGameTable(int listingComplete)
 		if (ok)
 			ok = dbRun(db,
 			    sqlite_mprintf("delete from sce_game_scan where part = '%q'", rows[j].part.c_str()));
+		if (byPart[rows[j].part] == &rows[j]) /* once, and never for a second row of a partition still there */
+			gone.push_back(rows[j].part);
 	}
 	if (ok && scanComplete && (orphans.size() != 0 || inTr)) {
 		if (!inTr)
@@ -1102,9 +1133,32 @@ static void updateGameTable(int listingComplete)
 		if (ok)
 			ok = dbRun(db, sqlite_mprintf(ORPHANS("delete")));
 	}
-	if (inTr)
-		sqlite_exec(db, ok ? "commit" : "rollback", 0, 0, 0);
+	if (inTr && sqlite_exec(db, ok ? "commit" : "rollback", 0, 0, 0) != SQLITE_OK)
+		ok = 0;
 	sqlite_close(db);
+	for (j = 0; ok && j < gone.size(); j++)
+		CoverArchiveRemove(gone[j].c_str());
+}
+
+/* Gives the applications of the listing to the cover converter, with the ctime of their partition. */
+static void publishCoverGames(void)
+{
+	CoverGame *games = (CoverGame *)malloc((g_appSlotCount + 1) * sizeof(CoverGame));
+	int n = 0;
+	int i;
+
+	if (games == 0)
+		return;
+	for (i = 0; i < g_appSlotCount; i++) {
+		PartEntry *e = g_appSlots[i].src;
+
+		if (strlen(e->name) >= sizeof(games[n].partition))
+			continue;
+		strcpy(games[n].partition, e->name);
+		memcpy(games[n].ctime, e->ctime, 8);
+		n++;
+	}
+	CoverConvertGames(games, n);
 }
 
 /* g_scanRunning: a scan thread runs; g_scanAgain: a start arrived meanwhile,
@@ -1116,19 +1170,24 @@ static int g_scanAgain = 0;
 /* Thread entry of bnGameImportStart: the whole scan, run as root. When hdd0:
    cannot be listed game.db is left as it is (an empty list would delete every
    game); when the listing may be partial (the cache is full), nothing is
-   deleted. A stop request ends the scan with state 4, unless a start arrived
+   deleted. The applications of a listing neither stopped nor failed, even one
+   cut at MAX_PARTS entries, go to the cover converter: a game left out of it
+   keeps its cover file as it is. A stop request ends the scan with state 4, unless a start arrived
    after it: then the scan starts over. */
 static void bnScanDirents(void)
 {
 	becomeRoot();
+	CoverConvertHold(1);
 	for (;;) {
 		g_direntState = 2;
 		int listed = bnReadDirent();
 		if (g_direntStop == 0) {
 			g_direntState = 3;
 			buildAppTables();
-			if (g_direntStop == 0 && listed >= 0)
-				updateGameTable(listed < 1024 && g_appSlotCount < g_appSlotMax);
+			if (g_direntStop == 0 && listed >= 0) {
+				publishCoverGames();
+				updateGameTable(listed < MAX_PARTS && g_appSlotCount < g_appSlotMax);
+			}
 		}
 		pthread_mutex_lock(&g_scanLock);
 		if (!g_scanAgain)
@@ -1145,6 +1204,7 @@ static void bnScanDirents(void)
 	g_direntStop = 0;
 	g_scanRunning = 0;
 	pthread_mutex_unlock(&g_scanLock);
+	CoverConvertHold(0);
 }
 
 /* Starts the scan on a detached thread; Stat returns its state, Cancel
