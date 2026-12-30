@@ -35,7 +35,20 @@ const ITEM_PD_DELETE = 1;
 const ITEM_PD_INFORMATION = 2;
 
 /* The radio button of the portable device, the third when the page starts on the collection. */
-const BUTTON_PD = 2;
+const BUTTON_PD = 3;
+
+/* Returns the album mode of a radio button in the collection menu. */
+get_album_mode_from_button(button)
+{
+    switch (button)
+    {
+        case 0: return MUSIC_ALBUM_COLLECTION;
+        case 1: return MUSIC_ALBUM_FAVORITE;
+        case 2: return MUSIC_ALBUM_CD;
+        case 3: return MUSIC_ALBUM_PD;
+    }
+    return MUSIC_ALBUM_COLLECTION;
+}
 
 #include "player.inc"
 
@@ -1154,19 +1167,16 @@ init_page()
         if (!strcmp("favorite", mode_arg))
         {
             g_album_mode = MUSIC_ALBUM_FAVORITE;
-            g_start_mode = MUSIC_ALBUM_FAVORITE;
             from_arg = 1;
         }
         else if (!strcmp("collection", mode_arg))
         {
             g_album_mode = MUSIC_ALBUM_COLLECTION;
-            g_start_mode = MUSIC_ALBUM_COLLECTION;
             from_arg = 1;
         }
         else
         {
             g_album_mode = get_aval_int("MusicAlbumMode");
-            g_start_mode = g_album_mode;
             g_album_no = get_aval_int("MusicAlbumNo");
             if (g_album_no == ALBUM_NO_CD)
             {
@@ -1178,6 +1188,8 @@ init_page()
             }
             from_arg = 0;
         }
+        /* The collection is now the single entry point. */
+        g_start_mode = MUSIC_ALBUM_COLLECTION;
         printf("============ current_album_no = %d\n", g_album_no);
     }
     g_default_icon = load_icon_texture("default_icon");
@@ -1202,8 +1214,9 @@ init_page()
     }
     else
     {
-        SetPubVar(g_mode_buttons, "select", 0);
-        SetPubVar(g_mode_buttons, "cursor", 0);
+        new button = g_album_mode == MUSIC_ALBUM_FAVORITE ? 1 : 0;
+        SetPubVar(g_mode_buttons, "select", button);
+        SetPubVar(g_mode_buttons, "cursor", button);
     }
     g_active = g_mode_buttons;
     g_album = 0;
@@ -1291,7 +1304,7 @@ handle_messages()
         {
             if (msg == TAG("CHNG"))
             {
-                change_album(a + g_start_mode, 1, 1);
+                change_album(get_album_mode_from_button(a), 1, 1);
             }
             if (msg == TAG("FOCS"))
             {
@@ -1563,7 +1576,7 @@ on_buttons_push(button)
     {
         printf("---------- SELECT = %d\n", cursor);
         g_active = g_album;
-        change_album(cursor + g_start_mode, 1, 1);
+        change_album(get_album_mode_from_button(cursor), 1, 1);
     }
     else if (button == TAG("RUP") && cursor == BUTTON_PD)
     {
@@ -2390,7 +2403,7 @@ show_information()
     return 1;
 }
 
-/* Creates the radio buttons of the albums: the hard disk, the CD and the portable device, or the favorite albums. */
+/* Creates the four radio buttons of the music collection. */
 create_mode_buttons()
 {
     new buttons;
@@ -2404,18 +2417,11 @@ create_mode_buttons()
     get_group_tag_attr2("TEXT", "album_menu", 1, "value", label1, 64);
     get_group_tag_attr2("TEXT", "album_menu", 2, "value", label2, 64);
     get_group_tag_attr2("TEXT", "album_menu", 3, "value", label3, 64);
-    new count;
-    if (g_start_mode == MUSIC_ALBUM_COLLECTION)
-    {
-        sprintf(args, "btn0 = %s ; btn1 = %s ; btn2 = %s ; interval = %d", label1, label2, label3,
-                floatround(0.08 * g_screen_h, 0));
-        count = 3;
-    }
-    else
-    {
-        sprintf(args, "btn0 = %s ; interval = %d", label0, floatround(0.08 * g_screen_h, 0));
-        count = 1;
-    }
+    sprintf(args,
+        "btn0 = %s ; btn1 = %s ; btn2 = %s ; btn3 = %s ; interval = %d",
+        label1, label0, label2, label3,
+        floatround(0.08 * g_screen_h, 0));
+    new count = 4;
     AttachScript(buttons, _, "radio_button_v", args);
     new Float:top = 0.5 - 0.08 * float(count - 1) / 2.0;
     SetPos(buttons, 0.14 * g_screen_w, g_screen_h * top, 0.0, 0);
