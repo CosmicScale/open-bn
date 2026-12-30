@@ -26,6 +26,8 @@
 
 #include "imgsync.inc"
 
+#include "music_cover.inc"
+
 /* Sleeps until a message msg arrives. */
 wait_message(msg, &a, &b, &c, &d)
 {
@@ -1085,7 +1087,7 @@ fill_info_item(manager, item, side, mode, index, group[], text[])
 
 new g_icon_url[64];
 
-/* Shows the default icon of a track or an album; adds no menu items. */
+/* Shows the default icon of a track or an album, or the album's cover.tm2 artwork; adds no menu items. */
 load_music_info(side, result, mode, title[], group[], id[], &selected)
 {
     thumb = CreatePlane(Disp2D(0));
@@ -1100,7 +1102,65 @@ load_music_info(side, result, mode, title[], group[], id[], &selected)
     {
         get_tag_attr("IMG", "default_icon_album", "src", g_icon_url, 64);
     }
-    SendMessageStr(thumb, TAG("DCDE"), g_icon_url);
+
+    SendMessageStr(thumb, TAG("DFLT"), g_icon_url);
+
+    new album_mode = get_aval_int("MusicAlbumMode");
+    new folder[256], cover[256];
+
+    if (album_mode == MUSIC_ALBUM_COLLECTION)
+    {
+        folder[0] = 0;
+        avalGetValue("ContentPath", 0, folder, 256);
+    }
+    else if (album_mode == MUSIC_ALBUM_FAVORITE)
+    {
+        new uri[256];
+        new slash;
+
+        avalGetValue("ContentURI", 0, uri, 256);
+        copy_string(folder, uri, 256);
+
+        slash = find_last_any_char(folder, "/", -1);
+
+        if (slash > 0)
+        {
+            if (is_packed(folder))
+            {
+                folder{slash} = 0;
+            }
+            else
+            {
+                folder[slash] = 0;
+            }
+        }
+        else
+        {
+            folder[0] = 0;
+        }
+    }
+    else
+    {
+        folder[0] = 0;
+    }
+
+    if (channel_mode == CHANNEL_TRACK &&
+        (album_mode == MUSIC_ALBUM_COLLECTION ||
+        album_mode == MUSIC_ALBUM_FAVORITE) &&
+        music_cover_url(folder, cover))
+    {
+        SendMessageStr(thumb, TAG("DCDE"), cover);
+    }
+    else if (channel_mode != CHANNEL_TRACK &&
+            album_mode == MUSIC_ALBUM_COLLECTION &&
+            music_cover_url(folder, cover))
+    {
+        SendMessageStr(thumb, TAG("DCDE"), cover);
+    }
+    else
+    {
+        SendMessageStr(thumb, TAG("DCDE"), g_icon_url);
+    }
 }
 
 new g_renamed; /* a name was changed */

@@ -18,6 +18,8 @@
 #include "genmenu.inc"
 #include "scroll.inc"
 
+#include "music_cover.inc"
+
 /* Values of g_state: what the player is doing. */
 enum
 {
@@ -1468,7 +1470,27 @@ init_page()
     }
     new default_url[256];
     get_tag_attr("IMG", "default_icon", "src", default_url, 256);
-    SendMessageStr(g_jacket, TAG("DCDE"), default_url);
+
+    if (g_album_mode == MUSIC_ALBUM_COLLECTION)
+    {
+        new folder[256], cover[256];
+        folder[0] = 0;
+
+        avalGetValue("ContentPath", 0, folder, 256);
+
+        if (music_cover_url(folder, cover))
+        {
+            SendMessageStr(g_jacket, TAG("DCDE"), cover);
+        }
+        else
+        {
+            SendMessageStr(g_jacket, TAG("DCDE"), default_url);
+        }
+    }
+    else if (g_album_mode != MUSIC_ALBUM_FAVORITE)
+    {
+        SendMessageStr(g_jacket, TAG("DCDE"), default_url);
+    }
     set_aval_int("MediaWatcherFlag", 0);
     if (autostart >= 0)
     {
@@ -3431,7 +3453,7 @@ create_update_button(which)
     return toolbar;
 }
 
-/* Creates the jacket panel, tinted with the color of the favorite album. */
+/* Creates the jacket panel. */
 create_jacket_panel()
 {
     new panel;
@@ -3452,18 +3474,6 @@ create_jacket_panel()
         SetColor(panel, 1.0, 1.0, 1.0, 0.0);
         SetOptionI(panel, TAG("FDEG"), 1);
         new color = -1;
-        if (MUSIC_ALBUM_FAVORITE == g_album_mode)
-        {
-            color = g_album_no;
-            if (color < 0)
-            {
-                color = 0;
-            }
-            if (color > 6)
-            {
-                color = 6;
-            }
-        }
         new args[64];
         sprintf(args, "color = %d", color);
         AttachScript(panel, "jacket_panel_main", _, args);
@@ -3472,7 +3482,7 @@ create_jacket_panel()
 }
 
 /*
- * Runs on the jacket panel (argument color: a favorite color, -1 for none): shows the image of the url of "DCDE",
+ * Runs on the jacket panel: shows the image of the url of "DCDE",
  * fitted in 256 pixels; "FADE" (alpha) fades it once shown.
  */
 public jacket_panel_main()
@@ -3488,7 +3498,11 @@ public jacket_panel_main()
     new Float:green = color < 0 ? 1.0 : g_favorite_colors[color][1];
     new Float:blue = color < 0 ? 1.0 : g_favorite_colors[color][2];
     new self = Self();
+    new default_url[256];
+    get_tag_attr("IMG", "default_icon", "src", default_url, 256);
+    new current_url[256];
     new shown;
+    new decoding;
     new Float:width = 1.0;
     new Float:height = 1.0;
     new Float:depth = 1.0;
@@ -3514,6 +3528,7 @@ public jacket_panel_main()
         {
             if (msg == TAG("DCDE"))
             {
+                sprintf(current_url, "%s", url);
                 if (has_extension2(url, "tm2"))
                 {
                     is_tm2 = 1;
@@ -3525,28 +3540,47 @@ public jacket_panel_main()
                     imgDecStart(url, floatround(256.0, 0), floatround(256.0, 0), 0, 100, 0);
                 }
                 shown = 0;
+                decoding = 1;
             }
         }
-        new status = is_tm2 ? poll_image_decode() : imgDecSync();
-        if (status == IMG_DONE)
+
+        if (decoding)
         {
-            SetTexture(self, imgTexID(), 0, -1);
-            new Float:aspect = 1.0 * imgTexOrgWidth() / imgTexOrgHeight();
-            if (aspect > 1.0)
+            new status = is_tm2 ? poll_image_decode() : imgDecSync();
+
+            if (status == IMG_DONE)
             {
-                width = 256.0;
-                height = 256.0 / aspect;
+                decoding = 0;
+                SetTexture(self, imgTexID(), 0, -1);
+                new Float:aspect = 1.0 * imgTexOrgWidth() / imgTexOrgHeight();
+
+                if (aspect > 1.0)
+                {
+                    width = 256.0;
+                    height = 256.0 / aspect;
+                }
+                else
+                {
+                    width = 256.0 * aspect;
+                    height = 256.0;
+                }
+
+                depth = 256.0;
+                shown = 1;
+                AnimColor(self, red, green, blue, 1.0, 300.0, 0.0, ANIM_FUNC_LINEAR);
+                SetLocalScale(self, width, height, depth);
             }
-            else
+            else if (status == IMG_FAILED && !shown)
             {
-                width = 256.0 * aspect;
-                height = 256.0;
+                decoding = 0;
+
+                if (strcmp(current_url, default_url) != 0)
+                {
+                    SendMessageStr(self, TAG("DCDE"), default_url);
+                }
             }
-            depth = 256.0;
-            shown = 1;
-            AnimColor(self, red, green, blue, 1.0, 300.0, 0.0, ANIM_FUNC_LINEAR);
-            SetLocalScale(self, width, height, depth);
         }
+
         sleep;
     }
     return;
@@ -3554,7 +3588,7 @@ public jacket_panel_main()
 
 /*
  * Shows the names of the selected track, or of the one being played, in the box and keeps its values in the aval
- * file for the information page.
+ * file for the information page. Loads cover.tm2 artwork for tracks in Favorites.
  */
 update_track_info()
 {
@@ -3566,7 +3600,7 @@ update_track_info()
         copy_string(g_artist, "-", 256);
         goto show;
     }
-    new value[128];
+    new value[256];
     new track = STATE_STOPPED == g_state || g_state == STATE_RIPPING ? g_select : g_track;
     printf("selected = %d\n", track);
     if (track >= g_track_count)
@@ -3604,8 +3638,44 @@ update_track_info()
         avalSet("DataSize", value);
         datGetData(track, TRACK_COL_FORMAT, value, 128);
         avalSet("Format", value);
-        datGetData(track, TRACK_COL_URL, value, 128);
+        datGetData(track, TRACK_COL_URL, value, 256);
         avalSet("ContentURI", value);
+
+        if (g_album_mode == MUSIC_ALBUM_FAVORITE)
+        {
+            new folder[256], cover[256], default_url[256];
+            new slash;
+
+            copy_string(folder, value, 256);
+            slash = find_last_any_char(folder, "/", -1);
+
+            if (slash > 0)
+            {
+                if (is_packed(folder))
+                {
+                    folder{slash} = 0;
+                }
+                else
+                {
+                    folder[slash] = 0;
+                }
+            }
+            else
+            {
+                folder[0] = 0;
+            }
+
+            get_tag_attr("IMG", "default_icon", "src", default_url, 256);
+
+            if (music_cover_url(folder, cover))
+            {
+                SendMessageStr(g_jacket, TAG("DCDE"), cover);
+            }
+            else
+            {
+                SendMessageStr(g_jacket, TAG("DCDE"), default_url);
+            }
+        }
     }
     else if (g_album_mode == MUSIC_ALBUM_CD)
     {

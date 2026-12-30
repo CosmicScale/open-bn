@@ -18,6 +18,8 @@
 #include "genmenu.inc"
 #include "scroll.inc"
 
+#include "music_cover.inc"
+
 /* Results of run_album_option besides the 0 or 1 of show_information. */
 const OPTION_CLOSE = -1;
 const OPTION_ALBUM_CHANGED = 2; /* and the menu closes */
@@ -2533,18 +2535,38 @@ load_album(&album, mode, select)
     return count;
 }
 
-/* Creates the album item of album index: the default icon. */
+/* Creates the album item, using its Collection cover when available. */
 create_album_item(path, index, count)
 {
     new item = CreatePlane(path);
     AttachScript(item, "album_item", "album_item");
+
     SetPubVar(item, "pad_enable", PAD_CIRCLE);
     SetOptionI(item, TAG("FDEG"), 1);
     SetColor(item, 1.0, 1.0, 1.0, 0.0);
+
     if (index >= 0 && index < count)
     {
+        new row = index - g_cd_items - g_pd_items;
+
+        if (g_album_mode == MUSIC_ALBUM_COLLECTION && row >= 0 && row < datGetNum())
+        {
+            new folder[256], cover[256];
+            folder[0] = 0;
+
+            datGetData(row, ALBUM_COL_URL, folder, 256);
+
+            if (music_cover_url(folder, cover))
+            {
+                SendMessage(item, TAG("TEX"), g_default_icon, 1.0, 1, 0);
+                SendMessageStr(item, TAG("DCDE"), cover);
+                return item;
+            }
+        }
+
         SendMessage(item, TAG("TEX"), g_default_icon, 1.0, 0, 0);
     }
+
     return item;
 }
 

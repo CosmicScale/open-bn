@@ -13,3 +13,8 @@ as `hdd0:` lists it (the 8 bytes at offset 0x50 of its APA header).
 and then renamed. A key, a page load, an import, a download, a system update or the removal of a game stops
 the conversion under way; it starts again later. Removing a game removes its file, and so does the import for
 a game gone from the disk.
+
+# Music Channel covers
+
+The Music Channel shows the cover of an album from `/opt2/MusicCh/contents/<album>/cover.tm2`
+(`/opt2` is `__linux.8`). The file is the same format used by the Game Collection.
