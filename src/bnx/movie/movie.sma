@@ -1931,7 +1931,7 @@ on_buttons_focus(direction)
 on_buttons_push(button)
 {
     new cursor = GetPubVar(g_mode_buttons, "cursor");
-    if (0 == cursor && button == TAG("RUP"))
+    if (ALBUM_FAVORITE != g_album_mode && 0 == cursor && button == TAG("RUP"))
     {
         SetSystemParam(SYS_ALERT_ILLEGAL_DISC, 0);
         SetSystemParam(SYS_ENABLE_NAVIMENU, 0);
