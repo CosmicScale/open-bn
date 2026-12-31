@@ -3588,7 +3588,7 @@ public jacket_panel_main()
 
 /*
  * Shows the names of the selected track, or of the one being played, in the box and keeps its values in the aval
- * file for the information page. Loads cover.tm2 artwork for tracks in Favorites.
+ * file for the information page. In Favorites, loads the cover of the track, or the default icon if there is none.
  */
 update_track_info()
 {
@@ -3598,6 +3598,12 @@ update_track_info()
     {
         copy_string(g_song_name, "-", 256);
         copy_string(g_artist, "-", 256);
+        if (g_album_mode == MUSIC_ALBUM_FAVORITE)
+        {
+            new default_url[256];
+            get_tag_attr("IMG", "default_icon", "src", default_url, 256);
+            SendMessageStr(g_jacket, TAG("DCDE"), default_url);
+        }
         goto show;
     }
     new value[256];
