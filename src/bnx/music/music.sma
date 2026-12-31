@@ -2621,6 +2621,8 @@ query_album(mode)
                 retries++;
                 goto retry;
             }
+            g_cd_items = 0;
+            g_pd_items = 0;
             return count;
         }
         case MUSIC_ALBUM_CD:
