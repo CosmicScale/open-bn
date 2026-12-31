@@ -1839,7 +1839,7 @@ update_album_info()
         {
             g_album_title = "    ";
             set_box_header(0, g_album_title);
-            if (g_start_mode == MUSIC_ALBUM_COLLECTION)
+            if (MUSIC_ALBUM_FAVORITE != g_album_mode)
             {
                 if (g_album_mode == MUSIC_ALBUM_CD)
                 {
@@ -1910,18 +1910,10 @@ update_album_info()
                     avalSet("DataSize", value);
                 }
             }
-            else if (MUSIC_ALBUM_FAVORITE == g_start_mode)
+            else
             {
                 datGetData(g_album_select, ALBUM_COL_NAME, g_album_title, 256);
                 playerExecCommand(PLAYER_SET_FAVORITE, g_album_select + 1);
-            }
-            else if (g_album_mode == MUSIC_ALBUM_CD)
-            {
-                get_tag_attr("TEXT", "msgmusic_ainfo_audiocd", "value", g_album_title, 256);
-            }
-            else
-            {
-                get_tag_attr("TEXT", "msgmusic_menu_pd", "value", g_album_title, 256);
             }
             set_box_header(0, g_album_title);
             new counter[256];
