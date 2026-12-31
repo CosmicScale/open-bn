@@ -2004,90 +2004,42 @@ check_pd(mode)
 }
 
 /*
- * Runs the option result of the menu of an album, by page and album: check-in, check-out, delete, information;
+ * Runs the option result of the menu of an album, by album: check-in, check-out, delete, information;
  * returns an OPTION_* or the result of show_information.
  */
 run_album_option(result)
 {
     new action;
     result = result - MENU_ITEM;
-    switch (g_start_mode)
+    switch (g_album_mode)
     {
         case MUSIC_ALBUM_COLLECTION:
         {
-            if (g_album_mode == MUSIC_ALBUM_CD)
+            switch (result)
             {
-                switch (result)
+                case ITEM_CHECKOUT:
                 {
-                    case ITEM_CD_INFORMATION:
+                    run_checkout();
+                }
+                case ITEM_DELETE:
+                {
+                    action = run_delete();
+                    if (action)
                     {
-                        action = show_information();
-                    }
-                    default:
-                    {
-                        action = OPTION_CLOSE;
+                        action = OPTION_ALBUM_CHANGED;
                     }
                 }
-            }
-            else if (g_album_mode == MUSIC_ALBUM_PD)
-            {
-                switch (result)
+                case ITEM_INFORMATION:
                 {
-                    case ITEM_PD_CHECKIN:
+                    action = show_information();
+                    if (action)
                     {
-                        action = run_checkin();
-                        if (action)
-                        {
-                            action = OPTION_ALBUM_CHANGED;
-                        }
-                        check_pd(2);
-                    }
-                    case ITEM_PD_DELETE:
-                    {
-                        action = run_delete();
-                        if (action)
-                        {
-                            action = OPTION_ALBUM_CHANGED;
-                        }
-                    }
-                    case ITEM_PD_INFORMATION:
-                    {
-                        action = show_information();
-                    }
-                    default:
-                    {
-                        action = OPTION_CLOSE;
+                        action = OPTION_RENAMED;
                     }
                 }
-            }
-            else
-            {
-                switch (result)
+                default:
                 {
-                    case ITEM_CHECKOUT:
-                    {
-                        run_checkout();
-                    }
-                    case ITEM_DELETE:
-                    {
-                        action = run_delete();
-                        if (action)
-                        {
-                            action = OPTION_ALBUM_CHANGED;
-                        }
-                    }
-                    case ITEM_INFORMATION:
-                    {
-                        action = show_information();
-                        if (action)
-                        {
-                            action = OPTION_RENAMED;
-                        }
-                    }
-                    default:
-                    {
-                        action = OPTION_CLOSE;
-                    }
+                    action = OPTION_CLOSE;
                 }
             }
         }
@@ -2309,7 +2261,7 @@ show_information()
             avalSet("Length", "00:00:00");
         }
     }
-    if (g_start_mode == MUSIC_ALBUM_COLLECTION)
+    if (MUSIC_ALBUM_FAVORITE != g_album_mode)
     {
         if (g_album_mode == MUSIC_ALBUM_CD)
         {
