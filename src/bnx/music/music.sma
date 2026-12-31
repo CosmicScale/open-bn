@@ -36,7 +36,7 @@ const ITEM_PD_CHECKIN = 0;
 const ITEM_PD_DELETE = 1;
 const ITEM_PD_INFORMATION = 2;
 
-/* The radio button of the portable device, the third when the page starts on the collection. */
+/* The radio button of the portable device, the fourth. */
 const BUTTON_PD = 3;
 
 /* Returns the album mode of a radio button in the collection menu. */
@@ -1204,11 +1204,11 @@ init_page()
     create_captions(0);
     set_caption_pos2(0.546875 * g_screen_w, 0.5 * g_screen_h);
     g_mode_buttons = create_mode_buttons();
-    /* The radio button of the CD or of the portable device: -g_album_no. */
+    /* The radio button of the CD or of the portable device: -g_album_no + 1. */
     if (g_album_no < 0)
     {
-        SetPubVar(g_mode_buttons, "select", -g_album_no);
-        SetPubVar(g_mode_buttons, "cursor", -g_album_no);
+        SetPubVar(g_mode_buttons, "select", -g_album_no + 1);
+        SetPubVar(g_mode_buttons, "cursor", -g_album_no + 1);
         if (-g_album_no + 1 == MUSIC_ALBUM_PD)
         {
             set_aval_int("MediaWatcherFlag", 0);
