@@ -231,6 +231,8 @@ void DeleteAlbumFolder(const char *dir)
 		DeleteTrackFiles(dir, track);
 	sprintf(path, "%s/bitrate", dir);
 	unlink(path);
+	sprintf(path, "%s/cover.tm2", dir);
+	unlink(path);
 	rmdir(dir);
 	strcpy(path, dir);
 	p = rindex(path, '/');
