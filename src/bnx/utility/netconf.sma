@@ -596,7 +596,7 @@ get_next_page(page)
         }
         case PAGE_SUMMARY:
         {
-            page = netConfGetValue(NETCONF_PPPOE) ? PAGE_END : PAGE_ROUTER;
+            page = PAGE_END;
         }
         case PAGE_ROUTER:
         {
@@ -658,7 +658,7 @@ get_prev_page(page)
         }
         case PAGE_END:
         {
-            page = netConfGetValue(NETCONF_PPPOE) ? PAGE_SUMMARY : PAGE_ROUTER;
+             page = PAGE_SUMMARY;
         }
         case PAGE_BACKUP_START:
         {
