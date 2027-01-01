@@ -1472,7 +1472,7 @@ close_label_menu()
     {
         new target[64];
         new link_type = get_item_link(g_select, target, 64);
-        if (link_type > 0)
+        if (link_type != LINK_DISABLED)
         {
             link_type = open_link(g_select, link_type, target);
         }
@@ -2435,6 +2435,7 @@ open_link(index, link_type, target[])
 get_item_link(index, target[], maxlen)
 {
     new link_type[1];
+    link_type[0] = LINK_DISABLED;
     new id[32];
     {
         new link[64];
@@ -2448,7 +2449,15 @@ get_item_link(index, target[], maxlen)
         {
             link_type[0] = LINK_PAGE;
         }
+        else if (!strcmp(link, "command"))
+        {
+            link_type[0] = LINK_COMMAND;
+        }
         else if (!strcmp(link, "disable"))
+        {
+            return LINK_DISABLED;
+        }
+        else
         {
             return LINK_DISABLED;
         }
@@ -2605,7 +2614,7 @@ public list_main()
             new target[64];
             new index = get_slot_item(0, g_order);
             new link_type = get_item_link(index, target, 64);
-            if (link_type > 0)
+            if (link_type != LINK_DISABLED)
             {
                 fly_into_icon(1000.0);
                 link_type = open_link(index, 6, target);
