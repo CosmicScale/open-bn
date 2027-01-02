@@ -697,9 +697,49 @@ int exec_script(char *cmd, char *arg)
 	}
 }
 
-/* Runs the application selected by launcher_id: 0 (default) starts X
-   (bnstartx) in a child process, then stops IIim/atokx and rereads the ATOK
-   input mode; 1 runs RealPlayer; 2 runs "retnative". */
+/* Makes Button1 of the pad in the X server (the left click) the button that
+   confirms: if it is the other one, swaps circle and cross in XGSConfig. */
+static void setXConfirmButton()
+{
+	static const char conf[] = "/etc/X11/XGSConfig";
+	static const char temp[] = "/etc/X11/XGSConfig.new";
+	const char *back = SysOption.getPadEnter() ? "CIRCLE" : "CROSS";
+	char line[256], key[256], value[256];
+	bool swap = false, ok;
+	string text;
+	FILE *f;
+	int pos;
+
+	f = fopen(conf, "r");
+	if (!f)
+		return;
+	while (fgets(line, sizeof(line), f)) {
+		text += line;
+		if (sscanf(line, "%s %n%s", key, &pos, value) != 2 || strncasecmp(key, "Button", 6) != 0)
+			continue;
+		if (strcasecmp(key, "Button1") == 0 && strcasecmp(value, back) == 0)
+			swap = true;
+		pos += text.size() - strlen(line);
+		if (strcasecmp(value, "CIRCLE") == 0)
+			text.replace(pos, 6, "CROSS");
+		else if (strcasecmp(value, "CROSS") == 0)
+			text.replace(pos, 5, "CIRCLE");
+	}
+	ok = !ferror(f);
+	fclose(f);
+	if (!ok || !swap || !(f = fopen(temp, "w")))
+		return;
+
+	ok = fputs(text.c_str(), f) >= 0 && fflush(f) == 0 && fsync(fileno(f)) == 0;
+	if (fclose(f) != 0 || !ok || rename(temp, conf) != 0)
+		unlink(temp);
+	else
+		sync(); /* X does not start without the file: the rename must reach the disk */
+}
+
+/* Runs the application selected by launcher_id: 0 (default) sets the confirm
+   button of X, starts it (bnstartx) in a child process, then stops IIim/atokx
+   and rereads the ATOK input mode; 1 runs RealPlayer; 2 runs "retnative". */
 void launcher()
 {
 	int fd[2];
@@ -719,6 +759,7 @@ void launcher()
 		int pid;
 		int mode = launcher_mode;
 
+		setXConfirmButton();
 		pid = fork();
 		if (pid != -1) {
 			if (pid == 0) {
